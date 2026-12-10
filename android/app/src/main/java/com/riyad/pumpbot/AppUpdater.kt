@@ -462,7 +462,6 @@ object AppUpdater {
             }
             activity.startActivity(installIntent)
             // Exit app cleanly after launching installer
-            KeepAliveService.stop(activity)
             activity.finishAffinity()
         } catch (_: Throwable) {
             Toast.makeText(activity, "تعذر فتح مثبّت التحديث.", Toast.LENGTH_LONG).show()

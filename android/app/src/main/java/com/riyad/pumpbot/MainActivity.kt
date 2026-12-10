@@ -74,12 +74,6 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
-        }
-
         val root = findViewById<FrameLayout>(R.id.root)
         pullToRefresh = findViewById(R.id.pull_to_refresh)
         webViewContainer = findViewById(R.id.webview_container)
@@ -123,15 +117,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         WebViewHolder.getOrCreate(applicationContext)
         WebViewHolder.attachTo(webViewContainer)
 
-        KeepAliveService.start(this)
-
         when {
-            WebViewHolder.hasUrl && WebViewHolder.pageLoaded -> {
-                // Live WebView already loaded in RAM: show immediately with zero reload
-            }
-            WebViewHolder.hasUrl -> {
-                showSnapshotOrSplash()
-            }
             savedInstanceState != null -> {
                 if (!WebViewHolder.restoreState(savedInstanceState)) {
                     showSnapshotOrSplash()
@@ -622,7 +608,6 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         if (!WebViewHolder.isAlive) {
             WebViewHolder.getOrCreate(applicationContext)
             WebViewHolder.attachTo(webViewContainer)
-            KeepAliveService.start(this)
             showSnapshotOrSplash()
             WebViewHolder.loadLastOrHome()
         }
@@ -634,6 +619,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
     override fun onPause() {
         CookieManager.getInstance().flush()
         captureSnapshot()
+        WebViewHolder.onPause()
         super.onPause()
     }
 
@@ -654,7 +640,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         if (WebViewHolder.canGoBack()) {
             WebViewHolder.goBack()
         } else {
-            moveTaskToBack(true)
+            super.onBackPressed()
         }
     }
 
@@ -663,7 +649,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         WebViewHolder.cancelFileChooser()
         WebViewHolder.clearUiListener(this)
         WebViewHolder.clearActivity(this)
-        WebViewHolder.detach()
+        WebViewHolder.destroy()
         super.onDestroy()
     }
 }

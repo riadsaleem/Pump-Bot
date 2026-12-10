@@ -2,9 +2,4 @@
 <resources>
     <string name="app_name">Pump Bot</string>
     <string name="menu_desc">القائمة والإعدادات</string>
-    <string name="keep_alive_channel">تشغيل سريع في الخلفية</string>
-    <string name="keep_alive_channel_desc">إبقاء صفحة Pump Bot جاهزة في الذاكرة للفتح الفوري</string>
-    <string name="keep_alive_title">Pump Bot جاهز</string>
-    <string name="keep_alive_text">الصفحة الحية جاهزة للفتح فوراً</string>
-    <string name="keep_alive_stop">إيقاف</string>
 </resources>

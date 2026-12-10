@@ -221,6 +221,10 @@ object WebViewHolder {
         webView?.onResume()
     }
 
+    fun onPause() {
+        webView?.onPause()
+    }
+
     fun canGoBack(): Boolean = webView?.canGoBack() == true
 
     fun goBack() {
