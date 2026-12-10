@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/background">
+
+    <com.riyad.pumpbot.PullToRefreshLayout
+        android:id="@+id/pull_to_refresh"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+        <FrameLayout
+            android:id="@+id/webview_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </com.riyad.pumpbot.PullToRefreshLayout>
+
+    <ImageView
+        android:id="@+id/snapshot_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:background="@color/background"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/splash_layer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/background"
+        android:visibility="gone">
+
+        <ImageView
+            android:layout_width="168dp"
+            android:layout_height="168dp"
+            android:layout_gravity="center"
+            android:src="@drawable/ic_splash_logo"
+            android:contentDescription="@string/app_name" />
+    </FrameLayout>
+
+    <!-- Sleek 3-dots floating menu button (tappable & draggable) -->
+    <ImageButton
+        android:id="@+id/btn_more_menu"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_menu_pill"
+        android:src="@drawable/ic_more_vert"
+        android:scaleType="centerInside"
+        android:padding="7dp"
+        android:elevation="10dp"
+        android:contentDescription="@string/menu_desc" />
+
+    <ProgressBar
+        android:id="@+id/progress_bar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="top"
+        android:max="100"
+        android:progressTint="@color/accent"
+        android:visibility="gone" />
+</FrameLayout>
