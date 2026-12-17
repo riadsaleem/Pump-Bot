@@ -353,8 +353,18 @@ object WebViewHolder {
               var needRestoreTab = $restoreFlag;
               var lastExplorerClickAt = 0;
 
+              var lastPathname = location.pathname;
               function notifyUrl() {
                 try {
+                  var curPath = location.pathname;
+                  if (curPath !== lastPathname) {
+                    // Returning from Dashboard/other page back to Explorer (/): restore user's last manual tab once
+                    if (curPath === '/' || curPath === '') {
+                      needRestoreTab = true;
+                      setTimeout(function() { if (window.__pumpBotTryActions) window.__pumpBotTryActions(); }, 250);
+                    }
+                    lastPathname = curPath;
+                  }
                   if (window.PumpBotBridge && window.PumpBotBridge.onUrlChanged) {
                     window.PumpBotBridge.onUrlChanged(location.href);
                   }
@@ -406,6 +416,7 @@ object WebViewHolder {
                   while (el && el !== document.body && depth < 5) {
                     var matched = matchKnownTab(el.innerText || el.textContent || '');
                     if (matched) {
+                      targetTab = matched;
                       needRestoreTab = false;
                       if (window.PumpBotBridge && window.PumpBotBridge.onTabSelected) {
                         window.PumpBotBridge.onTabSelected(canonicalTabName(matched));

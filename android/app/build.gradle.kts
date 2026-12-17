@@ -16,8 +16,8 @@ android {
         applicationId = "com.riyad.pumpbot"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.0.2"
+        versionCode = 15
+        versionName = "1.0.14"
     }
 
     signingConfigs {
@@ -42,8 +42,4 @@ kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
-}
-
-dependencies {
-    implementation("androidx.core:core:1.15.0")
 }
