@@ -1,6 +1,7 @@
 // Regression tests for v1.0.27 fixes. Run: node all_rounds_balances.test.js
 // 1) Single-account Start/End balances (direct + derivation fallback).
-// 2) Balance box (AVS + USD) replacing LIVE.
+// 2) Balance box replacing LIVE — AVS only since v1.0.28 (dollar line
+//    removed entirely at the user's request).
 // 3) Update-alert promptness logic present in AppUpdater.kt.
 const fs = require('fs');
 const path = require('path');
@@ -28,11 +29,11 @@ const pickBalanceRaw = extract('pickBalanceRaw');
 const pickAccountAddress = extract('pickAccountAddress');
 const pbResolveBalance = extract('pbResolveBalance');
 const pbInPositionAvs = extract('pbInPositionAvs');
-// pbBalanceBoxHtml closes over fmtAvs/fmtUsd/escHtml from module scope.
+// pbBalanceBoxHtml closes over fmtAvs/escHtml from module scope.
 const pbBalanceBoxHtml = eval(
-  '(function (fmtAvs, fmtUsd, escHtml) { return ' +
+  '(function (fmtAvs, escHtml) { return ' +
   src.match(/function pbBalanceBoxHtml\([^)]*\) \{[\s\S]*?\n  \}\n/)[0]
-    .replace('function pbBalanceBoxHtml', 'function') + '; })')(fmtAvs, fmtUsd, escHtml);
+    .replace('function pbBalanceBoxHtml', 'function') + '; })')(fmtAvs, escHtml);
 check('pbBalanceBoxHtml found', typeof pbBalanceBoxHtml === 'function');
 
 // ---- Period groups with a stubbed resolveSelectedBalance over test state ----
@@ -108,18 +109,19 @@ check('pickPriceField usdPrice', near(pickPriceField({ usdPrice: 0.25 }), 0.25))
 check('pickPriceField wei-scaled price', near(pickPriceField({ price: '250000000000000000' }), 0.25));
 check('pickUsdField usdValue', near(pickUsdField({ usdValue: '12.5' }), 12.5));
 
-// Balance box content: All vs single, USD conversion, placeholders, no LIVE.
-let box = pbBalanceBoxHtml(1426.24, 0.2483);
+// Balance box content: All vs single, AVS only (v1.0.28: no dollar
+// line at all), placeholder, no LIVE.
+let box = pbBalanceBoxHtml(1426.24);
 check('Box All shows 1,426.24 AVS', box.includes('1,426.24 AVS'));
-check('Box All shows approx $354.14', box.includes('≈ $354.14'));
-box = pbBalanceBoxHtml(200, 0.25);
-check('Box single shows 200.00 AVS + $50.00', box.includes('200.00 AVS') && box.includes('≈ $50.00'));
-box = pbBalanceBoxHtml(200, null);
-check('Box no-price placeholder $—', box.includes('$—') && box.includes('200.00 AVS'));
-box = pbBalanceBoxHtml(null, 0.25);
-check('Box no-balance placeholder', box.includes('— AVS') && box.includes('$—'));
+check('Box All has NO dollar sign', !box.includes('$'));
+box = pbBalanceBoxHtml(200);
+check('Box single shows 200.00 AVS, no $', box.includes('200.00 AVS') && !box.includes('$'));
+box = pbBalanceBoxHtml(null);
+check('Box no-balance placeholder — AVS, no $', box.includes('— AVS') && !box.includes('$'));
+check('Dollar placeholder $— gone from source', !src.includes('$—'));
+check('USD box CSS gone', !src.includes('pbrr-bal-box-usd'));
 check('LIVE pill removed from Results header', !src.includes('>LIVE<') && !src.includes('class="live"'));
-check('Balance box wired into account row', src.includes('pbBalanceBoxHtml(selCurrentBal, avsUsdPrice)'));
+check('Balance box wired into account row', src.includes('pbBalanceBoxHtml(selCurrentBal)'));
 check('In-position sum scoped to selected account',
   near(pbInPositionAvs([
     { account: RIYAD, status: 'trading', fundedAvs: 400 },
@@ -131,7 +133,7 @@ check('In-position sum scoped to selected account',
 check('Balances refetch forced on open/switch/dropdown/pull',
   (src.match(/fetchAvailableAvsFromApi\(true\)/g) || []).length >= 4);
 check('Partial pbswap sum does not shrink total', src.includes('missingCount === 0'));
-check('Price persisted, never invented', src.includes('__pb_avs_usd_price') && src.includes("'$—'"));
+check('Price capture retained internally (not rendered)', src.includes('__pb_avs_usd_price'));
 
 // Update-alert promptness (Kotlin source checks; logic is pure + mirrored).
 check('Auto-check interval is 30 minutes', updaterSrc.includes('30L * 60 * 1000L'));

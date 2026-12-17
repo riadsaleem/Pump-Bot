@@ -12,6 +12,7 @@
   var avsUsdPrice = null;                    // last known AVS price in USD (never invented)
   var avsUsdPriceAt = 0;
   var balancesFetching = false;
+  var lastPickerScrapeAt = 0;
   var lastBalancesFetchAt = 0;
   var lastError = null;
   var lastFetchAt = 0;
@@ -53,6 +54,12 @@
       avsUsdPriceAt = Number(savedPrice.t) || 0;
     }
   } catch (_) {}
+
+  // Install the /avs/ response interceptor as early as this script
+  // runs (injected onPageStarted), before the site's own fetches.
+  // Function declarations below are hoisted; the guard inside makes
+  // any later call a no-op.
+  try { installNetworkInterceptor(); } catch (_) {}
 
   var SVG_ALL_ROUNDS = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 21 8 12 13 3 8z"/><path d="M3 12.5 12 17.5 21 12.5"/><path d="M3 17 12 22 21 17"/></svg>';
   var SVG_RESULTS_ROUND = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 16l2.5-2.5L13 16l3-3.5"/></svg>';
@@ -107,11 +114,11 @@
       '.pbrr-acc-sub { font-size: 11.5px; color: #94a3b8; display: block; }' +
       '.pbrr-acc-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }' +
       '.pbrr-acc-count { width: 24px; height: 24px; border-radius: 999px; background: #f97316; color: #0b0d12; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }' +
-      /* Balance box replacing the old LIVE pill (v1.0.27) */
-      '.pbrr-bal-box { flex: 0 0 auto; min-width: 116px; max-width: 152px; display: flex; flex-direction: column; justify-content: center; gap: 1px; background: rgba(34,197,94,0.07); border: 1px solid rgba(34,197,94,0.35); border-radius: 14px; padding: 8px 12px; text-align: left; }' +
+      /* Balance box replacing the old LIVE pill (v1.0.27); AVS only,
+         dollar line removed at the user's request (v1.0.28) */
+      '.pbrr-bal-box { flex: 0 0 auto; min-width: 124px; max-width: 160px; display: flex; flex-direction: column; justify-content: center; gap: 2px; background: rgba(34,197,94,0.07); border: 1px solid rgba(34,197,94,0.35); border-radius: 14px; padding: 10px 14px; text-align: left; }' +
       '.pbrr-bal-box-k { font-size: 9.5px; letter-spacing: 1px; color: #4ade80; text-transform: uppercase; font-weight: 800; white-space: nowrap; }' +
-      '.pbrr-bal-box-avs { font-size: 15px; font-weight: 800; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
-      '.pbrr-bal-box-usd { font-size: 11.5px; font-weight: 600; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
+      '.pbrr-bal-box-avs { font-size: 17px; font-weight: 800; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
       '.pbrr-acc-menu { background: rgba(16,18,24,0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid rgba(249,115,22,0.28); border-radius: 16px; padding: 12px; margin-bottom: 14px; box-shadow: 0 16px 36px rgba(0,0,0,0.55); }' +
       '.pbrr-acc-search { width: 100%; background: rgba(255,255,255,0.03); color: #fff; border: 1px solid rgba(249,115,22,0.32); border-radius: 10px; padding: 10px 12px; font-size: 13px; outline: none; margin-bottom: 10px; }' +
       '.pbrr-acc-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 10px; cursor: pointer; text-align: left; color: #fff; margin-bottom: 4px; }' +
@@ -195,10 +202,10 @@
     } catch (_) {}
   }
 
-  // ---- AVS/USD price (v1.0.27): captured, never invented. Sources, freshest
-  // wins: pbswap/me price/usd fields, statement funded/result usd fields,
-  // My Positions KPI $/AVS pairs. Persisted so the balance box can show USD
-  // on first open; placeholder $— until a real price has been seen.
+  // ---- AVS/USD price (v1.0.27): captured, never invented. Since
+  // v1.0.28 it is internal only (the balance box shows AVS alone, no
+  // dollar line): it only converts a USD-only account balance field
+  // back to AVS if that is all pbswap/me provides.
   function saneAvsPrice(p) {
     return (isFinite(p) && p >= 0.0001 && p <= 10000) ? p : null;
   }
@@ -274,6 +281,296 @@
     return '';
   }
 
+  // ---- Generic balance walker (v1.0.28) ----
+  // Root cause of the single-account "— AVS" / missing Start-End rows:
+  // account names/addresses and the all-accounts total were known, but
+  // no per-account balance was ever captured, because pbswap/me's
+  // per-account balance field/shape is not one pickBalanceRaw matched
+  // (live shape unverified). Instead of guessing one more field name,
+  // deep-walk ANY same-origin /avs/ JSON (our pbswap/statement fetches
+  // plus intercepted site responses) and extract account -> available
+  // AVS + name wherever an address sits next to a plausible balance:
+  // flat fields, balances:{AVS}, balance:{avs/shares/amount/value},
+  // assets:[{symbol:'AVS',amount}], {address: balance} maps, nested
+  // account objects. Round rows are excluded (funded/result shares are
+  // NOT balances), implausible values are rejected, and a partial
+  // per-account sum never shrinks the known all-accounts total.
+  function pbBalanceValue(raw) {
+    if (raw == null || raw === '' || typeof raw === 'boolean' || typeof raw === 'object') return null;
+    if (typeof raw === 'number') {
+      if (!isFinite(raw) || raw < 0) return null;
+      if (raw >= 1e15) raw = raw / 1e18; // wei-scaled number
+      return raw <= 1e9 ? raw : null;
+    }
+    var s = String(raw).trim().replace(/,/g, '');
+    if (/^\d+$/.test(s) && s.length >= 15) {
+      try {
+        var v = Number(BigInt(s) / 1000000000000n) / 1e6; // wei integer string
+        return (isFinite(v) && v >= 0 && v <= 1e9) ? v : null;
+      } catch (_) { return null; }
+    }
+    if (!/^\d+(\.\d+)?$/.test(s)) return null;
+    var n = parseFloat(s);
+    return (isFinite(n) && n >= 0 && n <= 1e9) ? n : null;
+  }
+
+  function pbWalkBalances(root) {
+    var balances = Object.create(null);
+    var names = Object.create(null);
+    var trusted = Object.create(null);
+    var scores = Object.create(null);
+    var total = null;
+    var nodes = 0;
+    var ADDR = /^0x[0-9a-fA-F]{40}$/;
+    // Strong, unambiguous balance field names: accepted next to any address.
+    var T1 = { availableShares: 1, availableAvs: 1, avsBalance: 1, balanceAvs: 1,
+      availableBalance: 1, shareBalance: 1, vaultShares: 1, smartAccountBalance: 1,
+      walletAvs: 1, walletBalance: 1, accountBalance: 1, depositedAvs: 1,
+      freeAvs: 1, unlockedAvs: 1, liquidAvs: 1, spendableAvs: 1, usableAvs: 1,
+      equityAvs: 1, avsEquity: 1, totalAvs: 1 };
+    // Plausible in this API, but only outside round rows (checked by caller).
+    var T2 = { shares: 1, avs: 1, balance: 1, available: 1, avsShares: 1, balanceShares: 1 };
+    // Generic names: only inside an account-like container (accounts /
+    // wallets / smartAccounts ...) or an address-keyed map, so a random
+    // transaction "amount" next to an address is never taken as balance.
+    var T3 = { amount: 1, value: 1, total: 1, funds: 1, credit: 1, equity: 1, deposited: 1 };
+    var NAMEF = ['name', 'label', 'title', 'username', 'accountName', 'displayName'];
+    var ADDRF = ['address', 'account', 'smartAccount', 'smart_account',
+      'accountAddress', 'wallet', 'walletAddress', 'smartWallet', 'owner'];
+    var SKIP = { funded: 1, result: 1, returned: 1, price: 1, prices: 1 };
+    var TOTALF = ['totalAvailableAvs', 'totalAvsBalance', 'totalBalanceAvs',
+      'availableAvsTotal', 'totalSmartAccountBalance', 'totalAvailable', 'availableAvs'];
+    function record(addr, raw, score, trust) {
+      var v = pbBalanceValue(raw);
+      if (v == null || !addr) return;
+      if (scores[addr] == null || score > scores[addr]) {
+        balances[addr] = v;
+        scores[addr] = score;
+      }
+      if (trust) trusted[addr] = true;
+    }
+    function fromContainer(addr, cont, trust) {
+      if (!cont || typeof cont !== 'object') return;
+      if (Array.isArray(cont)) {
+        cont.forEach(function (it) {
+          if (!it || typeof it !== 'object') return;
+          var sym = String(it.symbol || it.currency || it.token || it.asset || '').toUpperCase();
+          if (sym !== 'AVS') return;
+          record(addr, it.amount, 3, true);
+          record(addr, it.shares, 3, true);
+          record(addr, it.balance, 3, true);
+          record(addr, it.available, 3, true);
+          record(addr, it.value, 3, true);
+        });
+        return;
+      }
+      record(addr, cont.AVS, 3, true);
+      record(addr, cont.avs, 3, true);
+      record(addr, cont.shares, 3, true);
+      record(addr, cont.amount, 3, true);
+      record(addr, cont.available, 3, true);
+      record(addr, cont.value, 3, true);
+      record(addr, cont.balance, 3, true);
+    }
+    function extractFrom(addr, obj, accountLike) {
+      var hasName = false;
+      NAMEF.forEach(function (f) {
+        var nv = obj[f];
+        if (typeof nv === 'string' && nv.trim() && nv.trim().length <= 64 && !ADDR.test(nv.trim())) {
+          hasName = true;
+          if (!names[addr]) names[addr] = nv.trim();
+        }
+      });
+      if (accountLike) trusted[addr] = true;
+      Object.keys(obj).forEach(function (k) {
+        if (SKIP[k]) return;
+        var v = obj[k];
+        if (v && typeof v === 'object') {
+          if (k === 'balances' || k === 'balance' || k === 'assets' ||
+              k === 'tokens' || k === 'holdings' || k === 'currencies') {
+            fromContainer(addr, v, accountLike);
+          }
+          return;
+        }
+        if (v == null) return;
+        if (T1[k]) record(addr, v, 3, true);
+        else if (T2[k]) record(addr, v, 2, accountLike);
+        else if (T3[k] && (accountLike || hasName)) record(addr, v, 1, accountLike);
+      });
+    }
+    function walk(node, depth, accountLike) {
+      if (!node || typeof node !== 'object' || depth > 8 || ++nodes > 20000) return;
+      if (Array.isArray(node)) {
+        node.forEach(function (it) { walk(it, depth + 1, accountLike); });
+        return;
+      }
+      var roundLike = ('funded' in node) || ('joinedAt' in node) ||
+        ('closedAt' in node) || (('status' in node) && ('account' in node));
+      var addr = '';
+      for (var i = 0; i < ADDRF.length && !addr; i++) {
+        var av = node[ADDRF[i]];
+        if (typeof av === 'string' && ADDR.test(av.trim())) addr = av.trim().toLowerCase();
+      }
+      if (addr && !roundLike) extractFrom(addr, node, accountLike);
+      if (!addr && depth <= 3) {
+        TOTALF.forEach(function (k) {
+          if (node[k] != null && typeof node[k] !== 'object') {
+            var tv = pbBalanceValue(node[k]);
+            if (tv != null && tv > 0 && (total == null || tv > total)) total = tv;
+          }
+        });
+      }
+      Object.keys(node).forEach(function (k) {
+        if (SKIP[k]) return;
+        var v = node[k];
+        if (ADDR.test(k)) {
+          var mAddr = k.toLowerCase();
+          if (v != null && typeof v !== 'object') record(mAddr, v, 3, true);
+          else if (v && typeof v === 'object' && !Array.isArray(v)) extractFrom(mAddr, v, true);
+          if (v && typeof v === 'object') walk(v, depth + 1, true);
+          return;
+        }
+        if (v && typeof v === 'object') {
+          walk(v, depth + 1, accountLike || /account|wallet|smart|owner/i.test(k));
+        }
+      });
+    }
+    walk(root, 0, false);
+    return { balances: balances, names: names, trusted: trusted, total: total };
+  }
+
+  function persistBalances() {
+    try {
+      if (availableAvsCache !== null) localStorage.setItem('__pb_last_avail_avs', String(availableAvsCache));
+      localStorage.setItem('__pb_last_acc_bals', JSON.stringify(accountBalances));
+      localStorage.setItem('__pb_last_acc_names', JSON.stringify(accountNames));
+      localStorage.setItem('__pb_prefix_bals', JSON.stringify(prefixBalances));
+    } catch (_) {}
+  }
+
+  // Merge walked balances into state. acceptUnknown=false (network
+  // interception) only takes addresses already known or captured from
+  // an account-like/trusted shape, so bot/creator addresses in other
+  // site responses cannot pollute the account picker. The total only
+  // moves on an explicit total field or a walk that itself covered
+  // every known account — a partial sum never shrinks it.
+  function applyWalkedBalances(walked, acceptUnknown) {
+    if (!walked) return false;
+    var changed = false;
+    var known = Object.create(null);
+    knownAccountList().forEach(function (acc) { known[acc] = true; });
+    var applied = Object.create(null);
+    Object.keys(walked.balances || {}).forEach(function (addr) {
+      if (!acceptUnknown && !known[addr] && !(walked.trusted && walked.trusted[addr])) return;
+      var v = walked.balances[addr];
+      if (!isFinite(v) || v < 0) return;
+      applied[addr] = v;
+      if (v === 0 && accountBalances[addr] > 0) return; // never clobber with a stray zero
+      if (accountBalances[addr] == null || Math.abs(accountBalances[addr] - v) > 0.005) {
+        accountBalances[addr] = v;
+        changed = true;
+      }
+    });
+    Object.keys(walked.names || {}).forEach(function (addr) {
+      if (!acceptUnknown && !known[addr] && !(walked.trusted && walked.trusted[addr])) return;
+      var nm = walked.names[addr];
+      if (nm && accountNames[addr] !== nm) { accountNames[addr] = nm; changed = true; }
+    });
+    if (changed) accountBalancesAt = Date.now();
+    var list = knownAccountList();
+    var walkSum = 0;
+    var walkComplete = list.length > 0;
+    list.forEach(function (acc) {
+      if (applied[acc] != null) walkSum += applied[acc];
+      else walkComplete = false;
+    });
+    var newTotal = null;
+    if (walkComplete && walkSum > 0) newTotal = walkSum;
+    else if (walked.total != null && walked.total > 0) newTotal = walked.total;
+    if (newTotal != null && newTotal >= walkSum - 0.005) {
+      if (availableAvsCache === null || Math.abs(newTotal - availableAvsCache) > 0.005) changed = true;
+      availableAvsCache = newTotal;
+      availableAvsAt = Date.now();
+    }
+    if (changed) {
+      persistBalances();
+      if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
+    }
+    return changed;
+  }
+
+  // Same-origin network interception (v1.0.28): if per-account
+  // balances live in a response the SITE fetches (not pbswap/me),
+  // capture them from there. Read-only clone parsing of /avs/ JSON;
+  // never touches headers/cookies/tokens, never alters, delays or
+  // breaks the site's own requests — every error is swallowed.
+  function isAvsApiUrl(url) {
+    try {
+      var u = new URL(String(url || ''), window.location.href);
+      return u.origin === window.location.origin && u.pathname.indexOf('/avs/') !== -1;
+    } catch (_) { return false; }
+  }
+
+  function installNetworkInterceptor() {
+    if (window.__pbNetHooked) return;
+    window.__pbNetHooked = true;
+    try {
+      var origFetch = window.fetch;
+      if (origFetch && !origFetch.__pbWrapped) {
+        var wrappedFetch = function (input) {
+          var p = origFetch.apply(this, arguments);
+          try {
+            var url = (typeof input === 'string') ? input : ((input && input.url) || '');
+            if (isAvsApiUrl(url) && p && p.then) {
+              p.then(function (res) {
+                try {
+                  if (res && res.clone) {
+                    res.clone().json().then(function (j) {
+                      try { applyWalkedBalances(pbWalkBalances(j), false); } catch (_) {}
+                    }).catch(function () {});
+                  }
+                } catch (_) {}
+              }, function () {});
+            }
+          } catch (_) {}
+          return p;
+        };
+        wrappedFetch.__pbWrapped = true;
+        window.fetch = wrappedFetch;
+      }
+    } catch (_) {}
+    try {
+      var XHR = window.XMLHttpRequest;
+      if (XHR && XHR.prototype && !XHR.prototype.__pbWrapped) {
+        var origOpen = XHR.prototype.open;
+        var origSend = XHR.prototype.send;
+        XHR.prototype.open = function (method, url) {
+          try { this.__pbUrl = url; } catch (_) {}
+          return origOpen.apply(this, arguments);
+        };
+        XHR.prototype.send = function () {
+          try {
+            var xhr = this;
+            if (isAvsApiUrl(xhr.__pbUrl || '')) {
+              xhr.addEventListener('load', function () {
+                try {
+                  var j = null;
+                  if (xhr.responseType === 'json') j = xhr.response;
+                  else if (!xhr.responseType || xhr.responseType === 'text') {
+                    j = JSON.parse(xhr.responseText || 'null');
+                  }
+                  if (j) applyWalkedBalances(pbWalkBalances(j), false);
+                } catch (_) {}
+              });
+            }
+          } catch (_) {}
+          return origSend.apply(this, arguments);
+        };
+        XHR.prototype.__pbWrapped = true;
+      }
+    } catch (_) {}
+  }
+
   function fmtUsd(num) {
     var n = isFinite(num) ? num : 0;
     var str = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -318,17 +615,14 @@
     return sum;
   }
 
-  // Balance box replacing LIVE (v1.0.27): AVS bold, USD underneath, $— when
-  // no real price has been captured yet.
-  function pbBalanceBoxHtml(balanceAvs, price) {
+  // Balance box replacing LIVE (v1.0.27). AVS only since v1.0.28:
+  // the dollar line was removed entirely at the user's request
+  // («خانة الدولار خلاص الغيها بالكل يكفي تعرض لي ال avs»).
+  function pbBalanceBoxHtml(balanceAvs) {
     var avsTxt = (balanceAvs != null && isFinite(balanceAvs)) ? fmtAvs(balanceAvs, false) : '— AVS';
-    var usdTxt = (balanceAvs != null && isFinite(balanceAvs) && price != null && isFinite(price) && price > 0)
-      ? ('≈ ' + fmtUsd(balanceAvs * price))
-      : '$—';
     return '<div class="pbrr-bal-box">' +
       '<span class="pbrr-bal-box-k">Balance</span>' +
       '<span class="pbrr-bal-box-avs">' + escHtml(avsTxt) + '</span>' +
-      '<span class="pbrr-bal-box-usd">' + escHtml(usdTxt) + '</span>' +
     '</div>';
   }
 
@@ -360,8 +654,67 @@
     return pbResolveBalance(selectedAcc, availableAvsCache, accountBalances, knownAccountList(), fresh);
   }
 
+  function getPositionsHeroText() {
+    try {
+      var heroR = document.querySelector('[data-testid="page-positions"] .hero-r');
+      return heroR ? (heroR.innerText || heroR.textContent || '') : '';
+    } catch (_) { return ''; }
+  }
+
+  // Scrape the site's My Positions account-picker items when they show
+  // an address prefix together with an AVS amount (v1.0.28). Only
+  // inside picker-like containers (menu/dropdown/popover/listbox), so
+  // round cards showing a funded amount are never taken as a balance.
+  // Throttled; no-op when no such elements exist.
+  function scrapeAccountPickerBalances() {
+    var now = Date.now();
+    if (now - lastPickerScrapeAt < 2000) return;
+    lastPickerScrapeAt = now;
+    try {
+      var page = document.querySelector('[data-testid="page-positions"]');
+      if (!page) return;
+      var els = page.querySelectorAll('button, li, [class*="acc"], [class*="wallet"], [class*="option"], [class*="item"]');
+      var changed = false;
+      var scanned = 0;
+      for (var i = 0; i < els.length && scanned < 400; i++) {
+        var el = els[i];
+        if (el.closest && el.closest('#__pb_rr_overlay')) continue;
+        var host = el.closest ? el.closest('[class*="menu"], [class*="dropdown"], [class*="popover"], [class*="picker"], [class*="select"], [role="listbox"], [role="menu"], [role="dialog"]') : null;
+        if (!host) continue;
+        if (el.children && el.children.length > 8) continue;
+        var txt = (el.textContent || '').trim();
+        if (!txt || txt.length > 220) continue;
+        scanned++;
+        var pm = txt.match(/0x[0-9a-fA-F]{4,}/);
+        var avsM = txt.match(/([\d,]+(?:\.\d+)?)\s*AVS/i);
+        if (!pm || !avsM) continue;
+        var v = parseFloat(avsM[1].replace(/,/g, ''));
+        if (!isFinite(v) || v < 0 || v > 1e9) continue;
+        var prefix = pm[0].toLowerCase().slice(0, 6);
+        var matches = knownAccountList().filter(function (acc) { return acc.indexOf(prefix) === 0; });
+        if (matches.length === 1) {
+          if (accountBalances[matches[0]] == null || Math.abs(accountBalances[matches[0]] - v) > 0.005) {
+            accountBalances[matches[0]] = v;
+            changed = true;
+          }
+        }
+        if (matches.length <= 1 &&
+            (prefixBalances[prefix] == null || Math.abs(prefixBalances[prefix] - v) > 0.005)) {
+          prefixBalances[prefix] = v;
+          changed = true;
+        }
+      }
+      if (changed) {
+        accountBalancesAt = Date.now();
+        persistBalances();
+        if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
+      }
+    } catch (_) {}
+  }
+
   function captureAvailableAvsFromDom() {
     try {
+      scrapeAccountPickerBalances();
       var kpis = document.querySelectorAll('[data-testid="page-positions"] .kpis .kpi');
       if (!kpis || kpis.length < 4) return;
 
@@ -389,24 +742,32 @@
       if (!m) return;
       var v = parseFloat(m[1].replace(/,/g, ''));
       if (!isFinite(v)) return;
+      // Scope must be explicit (v1.0.28): the Smart Accounts KPI is the
+      // all-accounts total ONLY when All accounts is indicated; a
+      // single account's KPI must never overwrite the total, and an
+      // unknown scope updates nothing.
+      var heroTxt = getPositionsHeroText();
       var prefix = detectSelectedAccountPrefix();
-      if (!prefix) {
+      if (!prefix && /all accounts/i.test(heroTxt)) {
         if (availableAvsCache === null || Math.abs(v - availableAvsCache) > 0.005) {
           availableAvsCache = v;
           try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
         }
         availableAvsAt = Date.now();
-      } else {
+      } else if (prefix) {
         // Single account selected on My Positions: Smart Accounts KPI is
-        // that account's balance — capture it (fallback (b), v1.0.27).
+        // that account's balance — capture it (fallback (b), v1.0.27;
+        // name-based detection + always-refresh in v1.0.28).
         if (prefixBalances[prefix] == null || Math.abs(v - prefixBalances[prefix]) > 0.005) {
           prefixBalances[prefix] = v;
           try { localStorage.setItem('__pb_prefix_bals', JSON.stringify(prefixBalances)); } catch (_) {}
         }
         var matches = knownAccountList().filter(function (acc) { return acc.indexOf(prefix) === 0; });
-        if (matches.length === 1 && accountBalances[matches[0]] == null) {
+        if (matches.length === 1 &&
+            (accountBalances[matches[0]] == null || Math.abs(accountBalances[matches[0]] - v) > 0.005)) {
           accountBalances[matches[0]] = v;
           accountBalancesAt = Date.now();
+          persistBalances();
         }
       }
     } catch (_) {}
@@ -423,6 +784,9 @@
       .then(function (json) {
         balancesFetching = false;
         if (!json || json.ok === false) return;
+        // Generic walker first (v1.0.28): captures per-account balances
+        // whatever shape pbswap/me actually returns.
+        try { applyWalkedBalances(pbWalkBalances(json), true); } catch (_) {}
         var changed = false;
         var topPrice = pickPriceField(json) ||
           (json.balances ? pickPriceField(json.balances) : null) ||
@@ -509,6 +873,9 @@
         if (!json || json.ok !== true || !Array.isArray(json.rows)) {
           throw new Error((json && json.message) || 'Unavailable');
         }
+        // Walker over the statement response too (v1.0.28): round rows
+        // are excluded inside, any account balances elsewhere are kept.
+        try { applyWalkedBalances(pbWalkBalances(json), true); } catch (_) {}
         // AVS/USD price from statement usd fields beside shares, if present
         // (v1.0.27): most recent row with both wins.
         var stmtPrice = pickPriceField(json);
@@ -555,12 +922,19 @@
 
   function detectSelectedAccountPrefix() {
     try {
-      var heroR = document.querySelector('[data-testid="page-positions"] .hero-r');
-      if (!heroR) return null;
-      var txt = (heroR.innerText || '').trim();
+      var txt = getPositionsHeroText().trim();
       if (!txt || /all accounts/i.test(txt)) return null;
-      var m = txt.match(/0x[0-9a-fA-F]{4}/);
-      return m ? m[0].toLowerCase() : null;
+      var m = txt.match(/0x[0-9a-fA-F]{4,}/);
+      if (m) return m[0].toLowerCase().slice(0, 6);
+      // Name-only hero (v1.0.28): a single known account name in the
+      // hero means that account is selected, even with no 0x prefix.
+      var hits = [];
+      Object.keys(accountNames).forEach(function (acc) {
+        var nm = accountNames[acc];
+        if (nm && nm.length >= 2 && txt.indexOf(nm) !== -1) hits.push(acc);
+      });
+      if (hits.length === 1) return hits[0].slice(0, 6);
+      return null;
     } catch (_) {
       return null;
     }
@@ -829,7 +1203,7 @@
             '<span style="color:#94a3b8;font-size:14px;">' + (resultsAccDropdownOpen ? '⌃' : '⌄') + '</span>' +
           '</div>' +
         '</button>' +
-        pbBalanceBoxHtml(selCurrentBal, avsUsdPrice) +
+        pbBalanceBoxHtml(selCurrentBal) +
       '</div>' +
       accMenuHtml;
 
