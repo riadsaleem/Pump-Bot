@@ -1,7 +1,9 @@
 package com.riyad.pumpbot
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -14,6 +16,7 @@ import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * Main Activity for Pump Bot (https://bots.avsdex.com/) — exact v1.0.13 UI & lifecycle
@@ -82,7 +85,12 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         WebViewHolder.getOrCreate(applicationContext)
         WebViewHolder.attachTo(webViewContainer)
 
+        val targetUrl = intent?.getStringExtra(NotificationPollJobService.EXTRA_TARGET_URL)
         when {
+            !targetUrl.isNullOrBlank() -> {
+                showSplash()
+                WebViewHolder.openUrl(targetUrl)
+            }
             savedInstanceState != null -> {
                 if (!WebViewHolder.restoreState(savedInstanceState)) {
                     showSplash()
@@ -214,6 +222,44 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val targetUrl = intent.getStringExtra(NotificationPollJobService.EXTRA_TARGET_URL)
+        if (!targetUrl.isNullOrBlank()) {
+            WebViewHolder.openUrl(targetUrl)
+        }
+    }
+
+    fun enablePhoneNotificationsWithPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3001)
+            return
+        }
+        activatePhoneNotifications()
+    }
+
+    private fun activatePhoneNotifications() {
+        AppPrefs.setPhoneNotificationsEnabled(this, true)
+        CookieManager.getInstance().flush()
+        NotificationPollJobService.schedule(this)
+        Thread({ NotificationPollJobService.checkNow(this, seedOnly = true) }, "PumpBotNotifSeed").start()
+        Toast.makeText(this, "تم تفعيل إشعارات الهاتف الرسمية 🔔", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 3001) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                activatePhoneNotifications()
+            } else {
+                AppPrefs.setPhoneNotificationsEnabled(this, false)
+                Toast.makeText(this, "يرجى السماح بإذن الإشعارات لتفعيل إشعارات الهاتف.", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onResume() {
@@ -227,6 +273,9 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
             WebViewHolder.loadLastOrHome()
         }
         WebViewHolder.onResume()
+        if (AppPrefs.isPhoneNotificationsEnabled(this)) {
+            NotificationPollJobService.schedule(this)
+        }
         AppUpdater.checkForUpdate(this, manual = false)
     }
 

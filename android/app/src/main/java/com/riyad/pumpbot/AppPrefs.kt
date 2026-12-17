@@ -22,6 +22,9 @@ object AppPrefs {
     private const val KEY_LAST_URL = "last_url"
     private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_LAST_AUTO_UPDATE_MS = "last_auto_update_ms"
+    private const val KEY_PHONE_NOTIF_ENABLED = "phone_notif_enabled"
+    private const val KEY_LAST_NOTIF_AT = "last_notif_at"
+    private const val KEY_SEEN_NOTIF_IDS = "seen_notif_ids"
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -66,5 +69,32 @@ object AppPrefs {
 
     fun setLastAutoUpdateCheckMs(context: Context, ms: Long) {
         prefs(context).edit().putLong(KEY_LAST_AUTO_UPDATE_MS, ms).apply()
+    }
+
+    fun isPhoneNotificationsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PHONE_NOTIF_ENABLED, false)
+
+    fun setPhoneNotificationsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PHONE_NOTIF_ENABLED, enabled).apply()
+    }
+
+    fun getLastNotifiedAt(context: Context): Long =
+        prefs(context).getLong(KEY_LAST_NOTIF_AT, 0L)
+
+    fun setLastNotifiedAt(context: Context, ts: Long) {
+        prefs(context).edit().putLong(KEY_LAST_NOTIF_AT, ts).apply()
+    }
+
+    fun getSeenNotifIds(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_SEEN_NOTIF_IDS, emptySet())?.toSet() ?: emptySet()
+
+    fun addSeenNotifIds(context: Context, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val merged = getSeenNotifIds(context).toMutableList()
+        for (id in ids) {
+            if (!merged.contains(id)) merged.add(id)
+        }
+        val trimmed = if (merged.size > 100) merged.takeLast(100).toSet() else merged.toSet()
+        prefs(context).edit().putStringSet(KEY_SEEN_NOTIF_IDS, trimmed).apply()
     }
 }

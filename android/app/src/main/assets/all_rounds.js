@@ -16,7 +16,13 @@
       '.pb-ar-card > :not(.pb-ar-slot) { display: none !important; }' +
       '.pb-ar-slot { display: contents; }' +
       '.pb-ar-pos { color: #22c55e !important; }' +
-      '.pb-ar-neg { color: #ef4444 !important; }';
+      '.pb-ar-neg { color: #ef4444 !important; }' +
+      '.pb-phone-notif-box { margin-top: 10px; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(249,115,22,0.38); background: rgba(249,115,22,0.08); display: flex; align-items: center; justify-content: space-between; gap: 10px; direction: rtl; }' +
+      '.pb-phone-notif-box b { display: block; font-size: 13px; color: #ffffff; margin-bottom: 2px; }' +
+      '.pb-phone-notif-box small { display: block; font-size: 11.5px; color: #94a3b8; line-height: 1.35; }' +
+      '.pb-phone-notif-btn { flex-shrink: 0; border-radius: 9px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid rgba(255,255,255,0.18); background: #262626; color: #e2e8f0; }' +
+      '.pb-phone-notif-btn.on { background: #f97316; color: #0b0d12; border-color: #f97316; }' +
+      '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }';
     if (document.head) document.head.appendChild(s);
   }
 
@@ -119,29 +125,29 @@
     }
   }
 
+  // Excludes withdrawn/cancelled rounds completely from ALL totals and stats
   function computeStats(rows, accPrefix) {
     var filtered = accPrefix
       ? rows.filter(function (r) { return r.account.indexOf(accPrefix) === 0; })
       : rows;
-    var rounds = filtered.length;
-    var won = 0, lost = 0, even = 0, running = 0, withdrawn = 0, realisedAvs = 0;
+    var rounds = 0, won = 0, lost = 0, even = 0, running = 0, realisedAvs = 0;
 
     for (var i = 0; i < filtered.length; i++) {
       var r = filtered[i];
+      // Completely ignore rounds withdrawn or cancelled before trading
+      if (r.status === 'withdrawn' || r.status === 'cancelled') {
+        continue;
+      }
+      rounds++;
       if (r.status === 'trading' || r.status === 'funding' || r.status === 'settling') {
         running++;
         continue;
       }
-      if (r.status === 'withdrawn' || r.status === 'cancelled') {
-        withdrawn++;
-      }
       if (r.resultAvs !== null) {
         realisedAvs += r.resultAvs;
-        if (r.status !== 'withdrawn' && r.status !== 'cancelled') {
-          if (r.resultAvs > 0.0049) won++;
-          else if (r.resultAvs < -0.0049) lost++;
-          else even++;
-        }
+        if (r.resultAvs > 0.0049) won++;
+        else if (r.resultAvs < -0.0049) lost++;
+        else even++;
       }
     }
     return {
@@ -150,12 +156,10 @@
       lost: lost,
       even: even,
       running: running,
-      withdrawn: withdrawn,
       realisedAvs: realisedAvs
     };
   }
 
-  // Navigate using the site's own SPA link whenever possible (never breaks auth/React!)
   function openAllRoundsViaSpa() {
     allRoundsActive = true;
     fetchStatementIfNeeded(true);
@@ -204,8 +208,95 @@
     if (sm && sm.textContent !== subText) sm.textContent = subText;
   }
 
+  function getPhoneNotifState() {
+    try {
+      if (window.PumpBotBridge && window.PumpBotBridge.isPhoneNotificationsEnabled) {
+        return !!window.PumpBotBridge.isPhoneNotificationsEnabled();
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function togglePhoneNotif(nextVal, modalRoot) {
+    try {
+      if (window.PumpBotBridge && window.PumpBotBridge.setPhoneNotificationsEnabled) {
+        window.PumpBotBridge.setPhoneNotificationsEnabled(nextVal);
+      }
+      // If user enabled phone notifications inside creator modal while "Off" is checked, switch to "On the site"
+      if (nextVal && modalRoot) {
+        var offRadio = modalRoot.querySelector('input[name="cr-alerts"][value="off"]');
+        var siteRadio = modalRoot.querySelector('input[name="cr-alerts"][value="site"]');
+        if (offRadio && offRadio.checked && siteRadio) {
+          siteRadio.click();
+        }
+      }
+    } catch (_) {}
+    setTimeout(injectNotificationControls, 150);
+  }
+
+  function injectNotificationControls() {
+    var enabled = getPhoneNotifState();
+
+    // 1. Inside Creator Alerts modal (.cr-portal — right alongside On the site / On Telegram / Both / Off)
+    var modal = document.querySelector('.cr-portal');
+    if (modal) {
+      var foot = modal.querySelector('.cr-modal-foot');
+      var box = modal.querySelector('#__pb_modal_phone_notif');
+      if (!box && foot && foot.parentElement) {
+        box = document.createElement('div');
+        box.id = '__pb_modal_phone_notif';
+        box.className = 'pb-phone-notif-box';
+        box.innerHTML =
+          '<div><b>🔔 إشعارات الهاتف (تطبيق Pump Bot)</b><small>إشعار رسمي يظهر على هاتفك عند فتح جولة جديدة (طبيعي بدون تشغيل 24/7 في الرام)</small></div>' +
+          '<button type="button" class="pb-phone-notif-btn"></button>';
+        var btn = box.querySelector('button');
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          togglePhoneNotif(!getPhoneNotifState(), modal);
+        });
+        foot.parentElement.insertBefore(box, foot);
+      }
+      if (box) {
+        var b = box.querySelector('button');
+        if (b) {
+          b.textContent = enabled ? 'مفعّل ✓' : 'تفعيل';
+          b.className = 'pb-phone-notif-btn' + (enabled ? ' on' : '');
+        }
+      }
+    }
+
+    // 2. Inside Bell Notifications dropdown ([data-testid="panel-notifications"])
+    var bellPanel = document.querySelector('[data-testid="panel-notifications"]');
+    if (bellPanel) {
+      var head = bellPanel.querySelector('.alerts-head');
+      var bar = bellPanel.querySelector('#__pb_bell_phone_notif');
+      if (!bar && head && head.parentElement) {
+        bar = document.createElement('div');
+        bar.id = '__pb_bell_phone_notif';
+        bar.className = 'pb-bell-phone-bar';
+        bar.innerHTML =
+          '<span>🔔 إشعارات الهاتف الرسمية</span>' +
+          '<button type="button" class="pb-phone-notif-btn"></button>';
+        var bb = bar.querySelector('button');
+        bb.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          togglePhoneNotif(!getPhoneNotifState(), null);
+        });
+        head.parentElement.insertBefore(bar, head.nextSibling);
+      }
+      if (bar) {
+        var b2 = bar.querySelector('button');
+        if (b2) {
+          b2.textContent = enabled ? 'مفعّل ✓' : 'تفعيل';
+          b2.className = 'pb-phone-notif-btn' + (enabled ? ' on' : '');
+        }
+      }
+    }
+  }
+
   function injectNavButtons() {
-    // 1. Profile / Creator Hub: next to Rounds statement & My positions
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
     var hubStmt = document.querySelector('[data-testid="link-hub-statement"]');
     var hubParent = (hubPos && hubPos.parentElement) || (hubStmt && hubStmt.parentElement);
@@ -222,7 +313,6 @@
       hubParent.appendChild(btn);
     }
 
-    // 2. Rounds Statement page (.st-links): next to Back to profile & My positions
     var stLinks = document.querySelector('.st-links');
     if (stLinks && !stLinks.querySelector('#__pb_nav_allrounds_st')) {
       var stBtn = document.createElement('button');
@@ -237,7 +327,6 @@
       stLinks.appendChild(stBtn);
     }
 
-    // 3. Inside My Positions page: toggle button between My Positions & All Rounds
     var posHero = document.querySelector('[data-testid="page-positions"] .hero');
     if (posHero) {
       var sw = posHero.querySelector('#__pb_mode_switch_btn');
@@ -264,6 +353,7 @@
       ensureCss();
       checkQueryFlag();
       injectNavButtons();
+      injectNotificationControls();
 
       var page = document.querySelector('[data-testid="page-positions"]');
       if (!page) return;
@@ -281,7 +371,6 @@
       var accPrefix = detectSelectedAccountPrefix();
       var stats = statementCache ? computeStats(statementCache, accPrefix) : null;
 
-      // Card 3 (was REALISED · 7 DAYS) -> REALISED · ALL TIME (pure AVS, React-safe!)
       if (stats) {
         var cls = stats.realisedAvs > 0.0049 ? 'pb-ar-pos' : (stats.realisedAvs < -0.0049 ? 'pb-ar-neg' : '');
         setCardPatch(
@@ -291,8 +380,13 @@
           cls,
           'all time · pure AVS · after fees'
         );
-        var roundsSub = stats.won + ' won · ' + stats.lost + ' lost · ' + stats.even + ' even · ' + stats.running + ' running';
-        if (stats.withdrawn > 0) roundsSub += ' · ' + stats.withdrawn + ' wd';
+        // Only show non-zero counts (no "0 even", no withdrawn rounds)
+        var parts = [];
+        if (stats.won > 0) parts.push(stats.won + ' won');
+        if (stats.lost > 0) parts.push(stats.lost + ' lost');
+        if (stats.even > 0) parts.push(stats.even + ' even');
+        if (stats.running > 0) parts.push(stats.running + ' running');
+        var roundsSub = parts.length ? parts.join(' · ') : 'no rounds yet';
         setCardPatch(
           kpis[3],
           'ROUNDS',

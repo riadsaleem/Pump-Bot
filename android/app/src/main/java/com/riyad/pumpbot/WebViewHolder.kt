@@ -138,6 +138,31 @@ object WebViewHolder {
         fun onAllRoundsVisibility(visible: Boolean) {
             allRoundsOpen = visible
         }
+
+        @JavascriptInterface
+        fun isPhoneNotificationsEnabled(): Boolean {
+            val ctx = appContextRef ?: return false
+            return AppPrefs.isPhoneNotificationsEnabled(ctx)
+        }
+
+        @JavascriptInterface
+        fun setPhoneNotificationsEnabled(enabled: Boolean) {
+            val ctx = appContextRef ?: return
+            mainHandler.post {
+                val act = currentActivity()
+                if (enabled && act is MainActivity) {
+                    act.enablePhoneNotificationsWithPermission()
+                } else {
+                    AppPrefs.setPhoneNotificationsEnabled(ctx, enabled)
+                    if (enabled) {
+                        NotificationPollJobService.schedule(ctx)
+                        Thread({ NotificationPollJobService.checkNow(ctx, seedOnly = true) }, "PumpBotNotifSeed").start()
+                    } else {
+                        NotificationPollJobService.cancel(ctx)
+                    }
+                }
+            }
+        }
     }
 
     fun getOrCreate(appContext: Context): WebView {
@@ -163,6 +188,13 @@ object WebViewHolder {
             val target = AppPrefs.getLastUrl(ctx)
             view.loadUrl(if (isAvsHost(target)) target else AppPrefs.DEFAULT_URL)
         }
+    }
+
+    fun openUrl(url: String) {
+        if (!isAvsHost(url)) return
+        val view = webView ?: appContextRef?.let { createWebView() } ?: return
+        mountIntoContainer()
+        view.loadUrl(url)
     }
 
     fun reloadCurrent() {
