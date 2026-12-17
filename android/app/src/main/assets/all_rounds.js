@@ -25,17 +25,21 @@
     s.textContent =
       '.pb-ar-card > :not(.pb-ar-slot) { display: none !important; }' +
       '.pb-ar-slot { display: contents; }' +
+      '.pb-ar-swap-avs { display: flex !important; flex-direction: column !important; }' +
+      '.pb-ar-swap-avs > span { order: 1 !important; }' +
+      '.pb-ar-swap-avs > small.cur2 { order: 2 !important; font-size: 1.35em !important; font-weight: 800 !important; line-height: 1.25 !important; margin-top: 2px !important; }' +
+      '.pb-ar-swap-avs > b { order: 3 !important; font-size: 0.82em !important; font-weight: 600 !important; opacity: 0.72 !important; margin-top: 2px !important; }' +
+      '.pb-ar-swap-avs > small:not(.cur2) { order: 4 !important; }' +
       '.pb-ar-pos { color: #22c55e !important; }' +
       '.pb-ar-neg { color: #ef4444 !important; }' +
       '.pb-ar-btn-row { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }' +
       '.pb-ar-pill { display: inline-flex; align-items: center; gap: 6px; background: rgba(249,115,22,0.12); color: #f97316; border: 1px solid rgba(249,115,22,0.38); border-radius: 10px; padding: 7px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer; }' +
       '.pb-ar-pill.ghost-pill { background: #141720; color: #cbd5e1; border-color: rgba(255,255,255,0.14); }' +
-      '.pb-phone-notif-box { margin-top: 10px; padding: 11px 12px; border-radius: 12px; border: 1px solid rgba(249,115,22,0.38); background: rgba(249,115,22,0.08); display: flex; align-items: center; justify-content: space-between; gap: 10px; direction: rtl; }' +
-      '.pb-phone-notif-box b { display: block; font-size: 13px; color: #ffffff; margin-bottom: 2px; }' +
-      '.pb-phone-notif-box small { display: block; font-size: 11.5px; color: #94a3b8; line-height: 1.35; }' +
       '.pb-phone-notif-btn { flex-shrink: 0; border-radius: 9px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid rgba(255,255,255,0.18); background: #262626; color: #e2e8f0; }' +
       '.pb-phone-notif-btn.on { background: #f97316; color: #0b0d12; border-color: #f97316; }' +
       '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }' +
+      '.pb-radio-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
+      '.pb-radio-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; }' +
       /* Results Round page — exact bots.avsdex.com dark obsidian + orange card system */
       '#__pb_rr_overlay { position: fixed; inset: 0; z-index: 999980; background: #090b0f; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; font-family: inherit; padding-bottom: 88px; }' +
       '#__pb_rr_overlay * { box-sizing: border-box; }' +
@@ -549,30 +553,39 @@
   function injectNotificationControls() {
     var enabled = getPhoneNotifState();
 
+    // 1. Inside Creator Alerts modal (.cr-portal): native radio option right BEFORE "Off"!
     var modal = document.querySelector('.cr-portal');
     if (modal) {
-      var foot = modal.querySelector('.cr-modal-foot');
-      var box = modal.querySelector('#__pb_modal_phone_notif');
-      if (!box && foot && foot.parentElement) {
-        box = document.createElement('div');
-        box.id = '__pb_modal_phone_notif';
-        box.className = 'pb-phone-notif-box';
-        box.innerHTML =
-          '<div><b>🔔 إشعارات الهاتف (تطبيق Pump Bot)</b><small>إشعار رسمي يظهر على هاتفك عند فتح جولة جديدة (طبيعي بدون تشغيل 24/7 في الرام)</small></div>' +
-          '<button type="button" class="pb-phone-notif-btn"></button>';
-        var btn = box.querySelector('button');
-        btn.addEventListener('click', function (e) {
+      var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
+      var offLabel = offInput ? offInput.closest('label') : null;
+      var listParent = offLabel ? offLabel.parentElement : null;
+      var phoneOption = modal.querySelector('#__pb_modal_phone_option');
+
+      if (!phoneOption && listParent && offLabel) {
+        phoneOption = document.createElement('label');
+        phoneOption.id = '__pb_modal_phone_option';
+        phoneOption.className = offLabel.className.replace(/\bon\b|\bchecked\b|\bactive\b/g, '').trim();
+        phoneOption.innerHTML =
+          '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
+          '<span class="cr-radio" aria-hidden="true"></span>' +
+          '<span><b>On Phone (Pump Bot app)</b><small>Official Android notification on your phone when a new funding round opens.</small></span>';
+
+        phoneOption.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          togglePhoneNotif(!getPhoneNotifState(), modal);
+          var next = !getPhoneNotifState();
+          togglePhoneNotif(next, modal);
         });
-        foot.parentElement.insertBefore(box, foot);
+        listParent.insertBefore(phoneOption, offLabel);
       }
-      if (box) {
-        var b = box.querySelector('button');
-        if (b) {
-          b.textContent = enabled ? 'مفعّل ✓' : 'تفعيل';
-          b.className = 'pb-phone-notif-btn' + (enabled ? ' on' : '');
+
+      if (phoneOption) {
+        var isOffChecked = !!(offInput && offInput.checked);
+        var activeVisual = enabled && !isOffChecked;
+        if (activeVisual) {
+          phoneOption.classList.add('pb-radio-selected');
+        } else {
+          phoneOption.classList.remove('pb-radio-selected');
         }
       }
     }
@@ -730,10 +743,16 @@
       if (!kpis || kpis.length < 4) return;
 
       if (!allRoundsActive) {
+        kpis[0].classList.remove('pb-ar-swap-avs');
+        kpis[1].classList.remove('pb-ar-swap-avs');
         clearCardPatch(kpis[2]);
         clearCardPatch(kpis[3]);
         return;
       }
+
+      // In All Rounds: put AVS on TOP (large bold) and USD underneath (small) in IN POSITIONS & LIVE P/L
+      kpis[0].classList.add('pb-ar-swap-avs');
+      kpis[1].classList.add('pb-ar-swap-avs');
 
       fetchStatementIfNeeded(false);
 
