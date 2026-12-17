@@ -4,6 +4,7 @@
 
   var statementCache = null;
   var availableAvsCache = null;
+  var accountBalances = Object.create(null); // lowercase addr -> available AVS
   var lastError = null;
   var lastFetchAt = 0;
   var fetching = false;
@@ -12,10 +13,18 @@
   // Results Round page state
   var resultsOverlay = null;
   var resultsPeriod = 'day'; // 'day' | 'week' | 'month'
+  var resultsAccount = 'all';
+  var resultsRefreshTimer = null;
 
   try {
     var savedBal = parseFloat(localStorage.getItem('__pb_last_avail_avs') || '');
     if (isFinite(savedBal)) availableAvsCache = savedBal;
+    var savedMap = JSON.parse(localStorage.getItem('__pb_last_acc_bals') || '{}');
+    if (savedMap && typeof savedMap === 'object') {
+      Object.keys(savedMap).forEach(function (k) {
+        if (isFinite(savedMap[k])) accountBalances[k.toLowerCase()] = Number(savedMap[k]);
+      });
+    }
   } catch (_) {}
 
   function ensureCss() {
@@ -34,43 +43,40 @@
       '.pb-ar-neg { color: #ef4444 !important; }' +
       '.pb-ar-btn-row { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }' +
       '.pb-ar-pill { display: inline-flex; align-items: center; gap: 6px; background: rgba(249,115,22,0.12); color: #f97316; border: 1px solid rgba(249,115,22,0.38); border-radius: 10px; padding: 7px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer; }' +
-      '.pb-ar-pill.ghost-pill { background: #141720; color: #cbd5e1; border-color: rgba(255,255,255,0.14); }' +
+      '.pb-ar-pill.ghost-pill { background: rgba(255,255,255,0.04); color: #cbd5e1; border-color: rgba(255,255,255,0.14); }' +
       '.pb-phone-notif-btn { flex-shrink: 0; border-radius: 9px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid rgba(255,255,255,0.18); background: #262626; color: #e2e8f0; }' +
       '.pb-phone-notif-btn.on { background: #f97316; color: #0b0d12; border-color: #f97316; }' +
       '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }' +
       '.pb-radio-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
       '.pb-radio-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; }' +
-      /* Results Round page — exact bots.avsdex.com dark obsidian + orange card system */
-      '#__pb_rr_overlay { position: fixed; inset: 0; z-index: 999980; background: #090b0f; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; font-family: inherit; padding-bottom: 88px; }' +
+      /* Results Round: native site canvas (keeps site top navbar & bottom nav bar, warm amber glow & glass cards!) */
+      '#__pb_rr_overlay { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 40; background: radial-gradient(ellipse 85% 42% at 50% 0%, rgba(249,115,22,0.16) 0%, rgba(249,115,22,0.04) 38%, rgba(9,11,15,0) 70%), #08090c; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 112px; }' +
       '#__pb_rr_overlay * { box-sizing: border-box; }' +
-      '.pbrr-wrap { max-width: 760px; margin: 0 auto; padding: 20px 14px 36px; }' +
-      '.pbrr-kick { color: #f97316; font-size: 11px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }' +
-      '.pbrr-kick::before { content: ""; width: 18px; height: 2px; background: #f97316; display: inline-block; }' +
-      '.pbrr-h1 { margin: 0 0 6px; font-size: 28px; font-weight: 800; color: #ffffff; letter-spacing: -0.4px; }' +
-      '.pbrr-lead { margin: 0 0 14px; font-size: 13px; line-height: 1.5; color: #94a3b8; direction: rtl; text-align: right; }' +
-      '.pbrr-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }' +
-      '.pbrr-ghost { display: inline-flex; align-items: center; gap: 6px; background: #13161f; color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }' +
-      '.pbrr-ghost.accent { background: rgba(249,115,22,0.12); color: #f97316; border-color: rgba(249,115,22,0.4); }' +
-      '.pbrr-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; background: #10131b; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; padding: 5px; margin-bottom: 16px; direction: rtl; }' +
-      '.pbrr-seg button { background: transparent; color: #cbd5e1; border: none; border-radius: 10px; padding: 10px 6px; font-size: 13.5px; font-weight: 700; cursor: pointer; }' +
-      '.pbrr-seg button.on { background: #f97316; color: #0b0d12; }' +
-      '.pbrr-list { display: flex; flex-direction: column; gap: 11px; }' +
-      '.pbrr-card { background: linear-gradient(180deg, #13161f 0%, #0e1017 100%); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 15px 15px 14px; direction: rtl; text-align: right; }' +
-      '.pbrr-card.win { border-color: rgba(34,197,94,0.28); }' +
-      '.pbrr-card.loss { border-color: rgba(239,68,68,0.28); }' +
-      '.pbrr-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }' +
-      '.pbrr-date { font-size: 14.5px; font-weight: 800; color: #ffffff; }' +
-      '.pbrr-badge { border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 800; }' +
-      '.pbrr-badge.win { background: rgba(34,197,94,0.14); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); }' +
-      '.pbrr-badge.loss { background: rgba(239,68,68,0.14); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }' +
-      '.pbrr-badge.even { background: rgba(148,163,184,0.14); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.3); }' +
-      '.pbrr-pnl { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; margin-bottom: 4px; direction: ltr; text-align: right; }' +
-      '.pbrr-rounds { font-size: 12.5px; color: #94a3b8; margin-bottom: 12px; }' +
+      '.pbrr-ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; transition: height 0.18s ease; color: #f97316; font-size: 12.5px; font-weight: 700; gap: 8px; }' +
+      '.pbrr-ptr-spin { width: 16px; height: 16px; border: 2px solid rgba(249,115,22,0.28); border-top-color: #f97316; border-radius: 50%; animation: pbrrSpin 0.7s linear infinite; display: inline-block; }' +
+      '@keyframes pbrrSpin { to { transform: rotate(360deg); } }' +
+      '.pbrr-acc-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(255,255,255,0.03); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 10px 14px; margin: 14px 0 16px; }' +
+      '.pbrr-acc-left { display: flex; align-items: center; gap: 10px; min-width: 0; }' +
+      '.pbrr-acc-ico { width: 34px; height: 34px; border-radius: 10px; background: rgba(249,115,22,0.14); border: 1px solid rgba(249,115,22,0.32); display: flex; align-items: center; justify-content: center; color: #f97316; font-size: 15px; flex-shrink: 0; }' +
+      '.pbrr-acc-k { font-size: 10px; letter-spacing: 1px; color: #94a3b8; text-transform: uppercase; display: block; }' +
+      '.pbrr-acc-sel { background: transparent; color: #ffffff; border: none; font-size: 14px; font-weight: 700; outline: none; padding: 2px 0; max-width: 100%; }' +
+      '.pbrr-acc-sel option { background: #141720; color: #ffffff; }' +
+      '.pbrr-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }' +
+      '.pbrr-glass-card { background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.018) 100%); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.09); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 8px 24px rgba(0,0,0,0.28); border-radius: 16px; padding: 15px 16px; direction: rtl; text-align: right; }' +
+      '.pbrr-glass-card.hl { border-color: rgba(249,115,22,0.42); box-shadow: inset 0 1px 0 rgba(249,115,22,0.22), 0 0 28px rgba(249,115,22,0.08); }' +
+      '.pbrr-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }' +
+      '.pbrr-date { font-size: 14px; font-weight: 700; color: #e2e8f0; }' +
+      '.pbrr-badge { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 800; }' +
+      '.pbrr-badge.win { background: rgba(34,197,94,0.14); color: #4ade80; border: 1px solid rgba(34,197,94,0.32); }' +
+      '.pbrr-badge.loss { background: rgba(239,68,68,0.14); color: #f87171; border: 1px solid rgba(239,68,68,0.32); }' +
+      '.pbrr-badge.even { background: rgba(148,163,184,0.14); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.28); }' +
+      '.pbrr-pnl { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; margin-bottom: 3px; direction: ltr; text-align: right; }' +
+      '.pbrr-rounds { font-size: 12px; color: #94a3b8; margin-bottom: 11px; }' +
       '.pbrr-bals { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.07); }' +
       '.pbrr-bal-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }' +
       '.pbrr-bal-k { color: #94a3b8; }' +
-      '.pbrr-bal-v { font-weight: 700; color: #f1f5f9; direction: ltr; }' +
-      '.pbrr-empty { text-align: center; padding: 34px 16px; color: #94a3b8; background: #11141c; border: 1px solid rgba(255,255,255,0.07); border-radius: 16px; font-size: 14px; direction: rtl; }';
+      '.pbrr-bal-v { font-weight: 700; color: #f8fafc; direction: ltr; }' +
+      '.pbrr-empty { text-align: center; padding: 34px 16px; color: #94a3b8; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; font-size: 14px; direction: rtl; }';
     if (document.head) document.head.appendChild(s);
   }
 
@@ -105,6 +111,11 @@
     return (n < -0.0049 ? '-' : '') + str + ' AVS';
   }
 
+  function shortAddr(addr) {
+    if (!addr || addr.length < 12) return addr || '';
+    return addr.slice(0, 6) + '...' + addr.slice(-4);
+  }
+
   function escHtml(s) {
     return String(s == null ? '' : s)
       .replace(/&/g, '&amp;')
@@ -128,7 +139,6 @@
     } catch (_) {}
   }
 
-  // Capture live available AVS from My Positions SMART ACCOUNTS card whenever visible
   function captureAvailableAvsFromDom() {
     try {
       var kpis = document.querySelectorAll('[data-testid="page-positions"] .kpis .kpi');
@@ -140,8 +150,11 @@
       if (m) {
         var v = parseFloat(m[1].replace(/,/g, ''));
         if (isFinite(v)) {
-          availableAvsCache = v;
-          try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
+          var selPrefix = detectSelectedAccountPrefix();
+          if (!selPrefix) {
+            availableAvsCache = v;
+            try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
+          }
         }
       }
     } catch (_) {}
@@ -157,10 +170,13 @@
         if (Array.isArray(json.accounts)) {
           for (var i = 0; i < json.accounts.length; i++) {
             var a = json.accounts[i];
+            var addr = String(a.address || a.account || '').toLowerCase();
             var raw = a.shares != null ? a.shares : (a.avs != null ? a.avs : (a.avsBalance != null ? a.avsBalance : null));
             if (raw != null) {
-              sum += parseWei(raw);
+              var val = parseWei(raw);
+              sum += val;
               found = true;
+              if (addr) accountBalances[addr] = val;
             }
           }
         } else if (json.balances && (json.balances.AVS != null || json.balances.shares != null)) {
@@ -169,7 +185,10 @@
         }
         if (found && isFinite(sum)) {
           availableAvsCache = sum;
-          try { localStorage.setItem('__pb_last_avail_avs', String(sum)); } catch (_) {}
+          try {
+            localStorage.setItem('__pb_last_avail_avs', String(sum));
+            localStorage.setItem('__pb_last_acc_bals', JSON.stringify(accountBalances));
+          } catch (_) {}
           if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
         }
       })
@@ -179,7 +198,7 @@
   function fetchStatementIfNeeded(force) {
     var now = Date.now();
     if (fetching) return;
-    if (!force && statementCache && (now - lastFetchAt < 25000)) return;
+    if (!force && statementCache && (now - lastFetchAt < 15000)) return;
     if (!force && lastError && (now - lastFetchAt < 6000)) return;
     fetching = true;
     fetch('/avs/v2/pb2/statement', { cache: 'no-store', credentials: 'same-origin' })
@@ -255,7 +274,7 @@
     return { rounds: rounds, won: won, lost: lost, even: even, running: running, realisedAvs: realisedAvs };
   }
 
-  // ==================== RESULTS ROUND (Daily / Weekly / Monthly) ====================
+  // ==================== RESULTS ROUND (Site Glass UI + Account Filter + Pull-to-Refresh) ====================
   var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
   function toMs(ts) {
@@ -278,8 +297,7 @@
       };
     }
     if (mode === 'week') {
-      // Week starting Saturday (common Arabic/trading week) or Monday: use Saturday -> Friday
-      var dow = d.getDay(); // 0=Sun..6=Sat
+      var dow = d.getDay();
       var diffToSat = (dow + 1) % 7;
       var start = new Date(y, m, day - diffToSat);
       var end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
@@ -294,7 +312,11 @@
     };
   }
 
-  function buildPeriodGroups(rows, mode) {
+  function buildPeriodGroups(allRows, mode, selectedAcc) {
+    var rows = selectedAcc === 'all'
+      ? allRows
+      : allRows.filter(function (r) { return r.account === selectedAcc; });
+
     var inPosAvs = 0;
     var groupsMap = Object.create(null);
 
@@ -324,10 +346,15 @@
     var list = Object.keys(groupsMap).map(function (k) { return groupsMap[k]; });
     list.sort(function (a, b) { return b.sortTs - a.sortTs; });
 
-    // Walk backwards from current total AVS balance (available + in positions)
-    var hasBalance = availableAvsCache !== null && isFinite(availableAvsCache);
-    var runningEnd = hasBalance ? (availableAvsCache + inPosAvs) : null;
+    // Per-account or all-accounts available balance
+    var baseAvail = null;
+    if (selectedAcc === 'all') {
+      if (availableAvsCache !== null && isFinite(availableAvsCache)) baseAvail = availableAvsCache;
+    } else if (accountBalances[selectedAcc] != null && isFinite(accountBalances[selectedAcc])) {
+      baseAvail = accountBalances[selectedAcc];
+    }
 
+    var runningEnd = baseAvail !== null ? (baseAvail + inPosAvs) : null;
     for (var j = 0; j < list.length; j++) {
       var item = list[j];
       if (runningEnd !== null) {
@@ -342,8 +369,75 @@
     return list;
   }
 
+  function setupResultsPullToRefresh(el) {
+    if (el.__pbPtrBound) return;
+    el.__pbPtrBound = true;
+    var startY = 0;
+    var pulling = false;
+    var pullDist = 0;
+
+    el.addEventListener('touchstart', function (e) {
+      if (el.scrollTop <= 0 && e.touches && e.touches.length === 1) {
+        startY = e.touches[0].clientY;
+        pulling = true;
+        pullDist = 0;
+      } else {
+        pulling = false;
+      }
+    }, { passive: true });
+
+    el.addEventListener('touchmove', function (e) {
+      if (!pulling || !e.touches || e.touches.length !== 1) return;
+      var dy = e.touches[0].clientY - startY;
+      if (dy > 10 && el.scrollTop <= 0) {
+        pullDist = Math.min(72, dy * 0.45);
+        var ptr = el.querySelector('#__pb_rr_ptr');
+        if (ptr) {
+          ptr.style.height = pullDist + 'px';
+          var txt = ptr.querySelector('span:last-child');
+          if (txt) txt.textContent = pullDist >= 52 ? 'أفلت للتحديث الآن' : 'اسحب للأسفل للتحديث';
+        }
+      }
+    }, { passive: true });
+
+    el.addEventListener('touchend', function () {
+      if (!pulling) return;
+      pulling = false;
+      var ptr = el.querySelector('#__pb_rr_ptr');
+      if (pullDist >= 52) {
+        if (ptr) {
+          ptr.style.height = '44px';
+          var txt = ptr.querySelector('span:last-child');
+          if (txt) txt.textContent = 'جارٍ التحديث...';
+        }
+        fetchAvailableAvsFromApi();
+        fetchStatementIfNeeded(true);
+        setTimeout(function () {
+          var p2 = el.querySelector('#__pb_rr_ptr');
+          if (p2) p2.style.height = '0px';
+        }, 700);
+      } else if (ptr) {
+        ptr.style.height = '0px';
+      }
+      pullDist = 0;
+    }, { passive: true });
+  }
+
   function renderResultsRound() {
     if (!resultsOverlay) return;
+
+    var allRows = statementCache || [];
+    var accounts = [];
+    for (var a = 0; a < allRows.length; a++) {
+      var acc = allRows[a].account;
+      if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
+    }
+    Object.keys(accountBalances).forEach(function (acc) {
+      if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
+    });
+    if (resultsAccount !== 'all' && accounts.indexOf(resultsAccount) === -1) {
+      resultsAccount = 'all';
+    }
 
     var startLbl = resultsPeriod === 'day'
       ? 'الرصيد بداية اليوم:'
@@ -352,15 +446,34 @@
       ? 'الرصيد نهاية اليوم:'
       : (resultsPeriod === 'week' ? 'الرصيد نهاية الأسبوع:' : 'الرصيد نهاية الشهر:');
 
+    var accHtml = '';
+    if (accounts.length > 0) {
+      var opts = '<option value="all"' + (resultsAccount === 'all' ? ' selected' : '') + '>All accounts (' + accounts.length + ' smart accounts)</option>';
+      for (var k = 0; k < accounts.length; k++) {
+        opts += '<option value="' + escHtml(accounts[k]) + '"' + (resultsAccount === accounts[k] ? ' selected' : '') + '>' + escHtml(shortAddr(accounts[k])) + '</option>';
+      }
+      accHtml =
+        '<div class="pbrr-acc-card">' +
+          '<div class="pbrr-acc-left">' +
+            '<div class="pbrr-acc-ico">💼</div>' +
+            '<div style="min-width:0;flex:1;">' +
+              '<span class="pbrr-acc-k">ACCOUNT</span>' +
+              '<select id="__pb_rr_acc" class="pbrr-acc-sel">' + opts + '</select>' +
+            '</div>' +
+          '</div>' +
+          '<span class="live">LIVE</span>' +
+        '</div>';
+    }
+
     var listHtml = '';
     if (!statementCache && fetching) {
       listHtml = '<div class="pbrr-empty">جارٍ حساب سجل الأيام بالـ AVS...</div>';
     } else if (!statementCache && lastError) {
       listHtml = '<div class="pbrr-empty">تعذر تحميل السجل (' + escHtml(lastError) + ')</div>';
     } else {
-      var groups = buildPeriodGroups(statementCache || [], resultsPeriod);
+      var groups = buildPeriodGroups(allRows, resultsPeriod, resultsAccount);
       if (groups.length === 0) {
-        listHtml = '<div class="pbrr-empty">لا توجد جولات مغلقة بعد لحساب النتائج.</div>';
+        listHtml = '<div class="pbrr-empty">لا توجد جولات مغلقة بعد لهذا الحساب.</div>';
       } else {
         var cards = [];
         for (var i = 0; i < groups.length; i++) {
@@ -387,7 +500,7 @@
           }
 
           cards.push(
-            '<div class="pbrr-card ' + stateCls + '">' +
+            '<div class="pbrr-glass-card' + (i === 0 ? ' hl' : '') + '">' +
               '<div class="pbrr-card-head">' +
                 '<span class="pbrr-date">' + escHtml(g.label) + '</span>' +
                 '<span class="pbrr-badge ' + stateCls + '">' + badgeTxt + '</span>' +
@@ -402,22 +515,32 @@
       }
     }
 
+    // Reuse the site's exact .mp / .wrap / .hero / .st-links / .seg classes!
     resultsOverlay.innerHTML =
-      '<div class="pbrr-wrap">' +
-        '<div class="pbrr-kick">RESULTS ROUND · PURE AVS</div>' +
-        '<h1 class="pbrr-h1">Results Round</h1>' +
-        '<p class="pbrr-lead">سجل أرباحك وخسائرك اليومية والأسبوعية والشهرية بالـ AVS الصافي (يتحدث تلقائياً مع كل جولة جديدة).</p>' +
-        '<div class="pbrr-links">' +
-          '<button type="button" id="__pb_rr_back" class="pbrr-ghost">← Back</button>' +
-          '<button type="button" id="__pb_rr_allrounds" class="pbrr-ghost accent">All Rounds</button>' +
-          '<button type="button" id="__pb_rr_refresh" class="pbrr-ghost">↻ تحديث</button>' +
-        '</div>' +
-        '<div class="pbrr-seg">' +
-          '<button type="button" data-rr-p="day"' + (resultsPeriod === 'day' ? ' class="on"' : '') + '>يومي</button>' +
-          '<button type="button" data-rr-p="week"' + (resultsPeriod === 'week' ? ' class="on"' : '') + '>أسبوعي</button>' +
-          '<button type="button" data-rr-p="month"' + (resultsPeriod === 'month' ? ' class="on"' : '') + '>شهري</button>' +
-        '</div>' +
-        '<div class="pbrr-list">' + listHtml + '</div>' +
+      '<div id="__pb_rr_ptr" class="pbrr-ptr"><span class="pbrr-ptr-spin"></span><span>اسحب للأسفل للتحديث</span></div>' +
+      '<div class="mp st">' +
+        '<main class="wrap">' +
+          '<section class="hero">' +
+            '<div>' +
+              '<div class="kick">Results round</div>' +
+              '<h1>Results Round</h1>' +
+              '<p class="lead">سجل أرباحك وخسائرك اليومية والأسبوعية والشهرية بالـ AVS الصافي — يتحدث تلقائياً وفورياً.</p>' +
+            '</div>' +
+            '<div class="st-links">' +
+              '<button type="button" id="__pb_rr_back" class="st-ghost">← Back</button>' +
+              '<button type="button" id="__pb_rr_allrounds" class="st-ghost">All Rounds</button>' +
+            '</div>' +
+          '</section>' +
+          accHtml +
+          '<div class="bar1">' +
+            '<div class="seg" role="group" aria-label="Period" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);">' +
+              '<button type="button" data-rr-p="day"' + (resultsPeriod === 'day' ? ' class="on"' : '') + '>يومي</button>' +
+              '<button type="button" data-rr-p="week"' + (resultsPeriod === 'week' ? ' class="on"' : '') + '>أسبوعي</button>' +
+              '<button type="button" data-rr-p="month"' + (resultsPeriod === 'month' ? ' class="on"' : '') + '>شهري</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pbrr-list">' + listHtml + '</div>' +
+        '</main>' +
       '</div>';
 
     var bBack = resultsOverlay.querySelector('#__pb_rr_back');
@@ -429,15 +552,17 @@
       openAllRoundsViaSpa();
     });
 
-    var bRef = resultsOverlay.querySelector('#__pb_rr_refresh');
-    if (bRef) bRef.addEventListener('click', function () {
-      fetchAvailableAvsFromApi();
-      fetchStatementIfNeeded(true);
-    });
+    var accSel = resultsOverlay.querySelector('#__pb_rr_acc');
+    if (accSel) {
+      accSel.addEventListener('change', function (e) {
+        resultsAccount = e.target.value || 'all';
+        renderResultsRound();
+      });
+    }
 
     var pBtns = resultsOverlay.querySelectorAll('[data-rr-p]');
-    for (var k = 0; k < pBtns.length; k++) {
-      pBtns[k].addEventListener('click', function () {
+    for (var p = 0; p < pBtns.length; p++) {
+      pBtns[p].addEventListener('click', function () {
         resultsPeriod = this.getAttribute('data-rr-p') || 'day';
         renderResultsRound();
       });
@@ -451,7 +576,11 @@
       resultsOverlay = document.createElement('div');
       resultsOverlay.id = '__pb_rr_overlay';
       document.body.appendChild(resultsOverlay);
+      setupResultsPullToRefresh(resultsOverlay);
     }
+    // Align top edge neatly under the site's navbar if present
+    var nav = document.querySelector('header.navbar');
+    resultsOverlay.style.top = (nav ? Math.round(nav.getBoundingClientRect().height) : 56) + 'px';
     resultsOverlay.style.display = 'block';
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.onAllRoundsVisibility) {
@@ -461,10 +590,22 @@
     fetchAvailableAvsFromApi();
     fetchStatementIfNeeded(true);
     renderResultsRound();
+
+    if (resultsRefreshTimer) clearInterval(resultsRefreshTimer);
+    resultsRefreshTimer = setInterval(function () {
+      if (resultsOverlay && resultsOverlay.style.display !== 'none' && document.visibilityState === 'visible') {
+        fetchAvailableAvsFromApi();
+        fetchStatementIfNeeded(true);
+      }
+    }, 15000);
   }
 
   function closeResultsRound() {
     if (resultsOverlay) resultsOverlay.style.display = 'none';
+    if (resultsRefreshTimer) {
+      clearInterval(resultsRefreshTimer);
+      resultsRefreshTimer = null;
+    }
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.onAllRoundsVisibility) {
         window.PumpBotBridge.onAllRoundsVisibility(false);
@@ -474,6 +615,14 @@
 
   window.__pbCloseAllRounds = closeResultsRound;
   window.__pbOpenResultsRound = openResultsRound;
+
+  // Close Results Round automatically if user taps bottom nav bar items
+  document.addEventListener('click', function (e) {
+    if (!resultsOverlay || resultsOverlay.style.display === 'none') return;
+    if (e.target && e.target.closest && e.target.closest('.pbnav, header.navbar')) {
+      closeResultsRound();
+    }
+  }, true);
 
   // ==================== NAVIGATION & ALL ROUNDS ====================
   function openAllRoundsViaSpa() {
@@ -553,7 +702,6 @@
   function injectNotificationControls() {
     var enabled = getPhoneNotifState();
 
-    // 1. Inside Creator Alerts modal (.cr-portal): native radio option right BEFORE "Off"!
     var modal = document.querySelector('.cr-portal');
     if (modal) {
       var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
@@ -573,20 +721,15 @@
         phoneOption.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          var next = !getPhoneNotifState();
-          togglePhoneNotif(next, modal);
+          togglePhoneNotif(!getPhoneNotifState(), modal);
         });
         listParent.insertBefore(phoneOption, offLabel);
       }
 
       if (phoneOption) {
         var isOffChecked = !!(offInput && offInput.checked);
-        var activeVisual = enabled && !isOffChecked;
-        if (activeVisual) {
-          phoneOption.classList.add('pb-radio-selected');
-        } else {
-          phoneOption.classList.remove('pb-radio-selected');
-        }
+        if (enabled && !isOffChecked) phoneOption.classList.add('pb-radio-selected');
+        else phoneOption.classList.remove('pb-radio-selected');
       }
     }
 
@@ -620,7 +763,6 @@
   }
 
   function injectNavButtons() {
-    // 1. Profile / Creator Hub: All Rounds + Results Round right next to My positions & Rounds statement
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
     var hubStmt = document.querySelector('[data-testid="link-hub-statement"]');
     var hubParent = (hubPos && hubPos.parentElement) || (hubStmt && hubStmt.parentElement);
@@ -646,7 +788,6 @@
       }
     }
 
-    // 2. Rounds Statement page (.st-links): All Rounds + Results Round
     var stLinks = document.querySelector('.st-links');
     if (stLinks) {
       if (!stLinks.querySelector('#__pb_nav_allrounds_st')) {
@@ -669,7 +810,6 @@
       }
     }
 
-    // 3. Inside My Positions / All Rounds hero
     var posHero = document.querySelector('[data-testid="page-positions"] .hero');
     if (posHero) {
       var row = posHero.querySelector('#__pb_pos_btn_row');
@@ -685,7 +825,6 @@
         row.setAttribute('data-mode', modeKey);
         row.innerHTML = '';
         if (allRoundsActive) {
-          // In All Rounds: Results Round button + Back button (no "My Positions" back button!)
           var rrBtn = document.createElement('button');
           rrBtn.type = 'button';
           rrBtn.className = 'pb-ar-pill';
@@ -699,11 +838,8 @@
           backBtn.textContent = '← Back';
           backBtn.addEventListener('click', function () {
             allRoundsActive = false;
-            if (window.history.length > 1) {
-              window.history.back();
-            } else {
-              tick();
-            }
+            if (window.history.length > 1) window.history.back();
+            else tick();
           });
           row.appendChild(backBtn);
         } else {
@@ -750,7 +886,6 @@
         return;
       }
 
-      // In All Rounds: put AVS on TOP (large bold) and USD underneath (small) in IN POSITIONS & LIVE P/L
       kpis[0].classList.add('pb-ar-swap-avs');
       kpis[1].classList.add('pb-ar-swap-avs');
 
