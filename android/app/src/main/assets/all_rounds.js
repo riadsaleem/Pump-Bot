@@ -5,6 +5,7 @@
   var statementCache = null;
   var availableAvsCache = null;
   var accountBalances = Object.create(null); // lowercase addr -> available AVS
+  var accountNames = Object.create(null);    // lowercase addr -> custom name
   var lastError = null;
   var lastFetchAt = 0;
   var fetching = false;
@@ -14,6 +15,8 @@
   var resultsOverlay = null;
   var resultsPeriod = 'day'; // 'day' | 'week' | 'month'
   var resultsAccount = 'all';
+  var resultsAccDropdownOpen = false;
+  var resultsAccSearch = '';
   var resultsRefreshTimer = null;
 
   try {
@@ -25,7 +28,17 @@
         if (isFinite(savedMap[k])) accountBalances[k.toLowerCase()] = Number(savedMap[k]);
       });
     }
+    var savedNames = JSON.parse(localStorage.getItem('__pb_last_acc_names') || '{}');
+    if (savedNames && typeof savedNames === 'object') {
+      Object.keys(savedNames).forEach(function (k) {
+        if (savedNames[k]) accountNames[k.toLowerCase()] = String(savedNames[k]);
+      });
+    }
   } catch (_) {}
+
+  var SVG_ALL_ROUNDS = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 21 8 12 13 3 8z"/><path d="M3 12.5 12 17.5 21 12.5"/><path d="M3 17 12 22 21 17"/></svg>';
+  var SVG_RESULTS_ROUND = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 16l2.5-2.5L13 16l3-3.5"/></svg>';
+  var SVG_WALLET = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M16 12h5"/></svg>';
 
   function ensureCss() {
     if (document.getElementById('__pb_ar_safe_css')) return;
@@ -49,34 +62,49 @@
       '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }' +
       '.pb-radio-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
       '.pb-radio-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; }' +
-      /* Results Round: native site canvas (keeps site top navbar & bottom nav bar, warm amber glow & glass cards!) */
-      '#__pb_rr_overlay { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 40; background: radial-gradient(ellipse 85% 42% at 50% 0%, rgba(249,115,22,0.16) 0%, rgba(249,115,22,0.04) 38%, rgba(9,11,15,0) 70%), #08090c; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 112px; }' +
-      '#__pb_rr_overlay * { box-sizing: border-box; }' +
+      /* Clean up Profile Creator Hub orange button outer bleed glow */
+      '.pb-hub-clean-orange { box-shadow: none !important; filter: none !important; }' +
+      /* Results Round: native site canvas, English typography, exact smart account dropdown */
+      '#__pb_rr_overlay { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 40; background: radial-gradient(ellipse 85% 42% at 50% 0%, rgba(249,115,22,0.16) 0%, rgba(249,115,22,0.04) 38%, rgba(9,11,15,0) 70%), #08090c; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 112px; font-family: inherit; direction: ltr; }' +
+      '#__pb_rr_overlay * { box-sizing: border-box; font-family: inherit; }' +
       '.pbrr-ptr { height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; transition: height 0.18s ease; color: #f97316; font-size: 12.5px; font-weight: 700; gap: 8px; }' +
       '.pbrr-ptr-spin { width: 16px; height: 16px; border: 2px solid rgba(249,115,22,0.28); border-top-color: #f97316; border-radius: 50%; animation: pbrrSpin 0.7s linear infinite; display: inline-block; }' +
       '@keyframes pbrrSpin { to { transform: rotate(360deg); } }' +
-      '.pbrr-acc-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(255,255,255,0.03); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.09); border-radius: 14px; padding: 10px 14px; margin: 14px 0 16px; }' +
+      '.pbrr-nav-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }' +
+      '.pbrr-nav-btn { display: inline-flex; align-items: center; gap: 7px; background: rgba(255,255,255,0.04); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }' +
+      '.pbrr-nav-btn.primary { background: rgba(249,115,22,0.12); color: #f97316; border-color: rgba(249,115,22,0.42); }' +
+      /* Site-identical Smart Account dropdown (matching My Positions) */
+      '.pbrr-acc-row { display: flex; align-items: center; gap: 10px; margin: 14px 0 12px; }' +
+      '.pbrr-acc-trigger { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(255,255,255,0.03); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 10px 13px; cursor: pointer; text-align: left; color: #fff; }' +
+      '.pbrr-acc-trigger.open { border-color: rgba(249,115,22,0.45); box-shadow: inset 0 1px 0 rgba(249,115,22,0.2); }' +
       '.pbrr-acc-left { display: flex; align-items: center; gap: 10px; min-width: 0; }' +
-      '.pbrr-acc-ico { width: 34px; height: 34px; border-radius: 10px; background: rgba(249,115,22,0.14); border: 1px solid rgba(249,115,22,0.32); display: flex; align-items: center; justify-content: center; color: #f97316; font-size: 15px; flex-shrink: 0; }' +
+      '.pbrr-acc-ico { width: 34px; height: 34px; border-radius: 10px; background: rgba(249,115,22,0.14); border: 1px solid rgba(249,115,22,0.32); display: flex; align-items: center; justify-content: center; color: #f97316; flex-shrink: 0; }' +
       '.pbrr-acc-k { font-size: 10px; letter-spacing: 1px; color: #94a3b8; text-transform: uppercase; display: block; }' +
-      '.pbrr-acc-sel { background: transparent; color: #ffffff; border: none; font-size: 14px; font-weight: 700; outline: none; padding: 2px 0; max-width: 100%; }' +
-      '.pbrr-acc-sel option { background: #141720; color: #ffffff; }' +
+      '.pbrr-acc-title { font-size: 14px; font-weight: 700; color: #ffffff; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
+      '.pbrr-acc-sub { font-size: 11.5px; color: #94a3b8; display: block; }' +
+      '.pbrr-acc-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }' +
+      '.pbrr-acc-count { width: 24px; height: 24px; border-radius: 999px; background: #f97316; color: #0b0d12; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }' +
+      '.pbrr-acc-menu { background: rgba(16,18,24,0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid rgba(249,115,22,0.28); border-radius: 16px; padding: 12px; margin-bottom: 14px; box-shadow: 0 16px 36px rgba(0,0,0,0.55); }' +
+      '.pbrr-acc-search { width: 100%; background: rgba(255,255,255,0.03); color: #fff; border: 1px solid rgba(249,115,22,0.32); border-radius: 10px; padding: 10px 12px; font-size: 13px; outline: none; margin-bottom: 10px; }' +
+      '.pbrr-acc-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 10px; cursor: pointer; text-align: left; color: #fff; margin-bottom: 4px; }' +
+      '.pbrr-acc-item.selected { background: rgba(249,115,22,0.08); border-color: rgba(249,115,22,0.35); }' +
+      '.pbrr-acc-avatar { width: 32px; height: 32px; border-radius: 9px; background: rgba(249,115,22,0.12); border: 1px solid rgba(249,115,22,0.28); color: #f97316; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }' +
       '.pbrr-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }' +
-      '.pbrr-glass-card { background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.018) 100%); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.09); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 8px 24px rgba(0,0,0,0.28); border-radius: 16px; padding: 15px 16px; direction: rtl; text-align: right; }' +
+      '.pbrr-glass-card { background: linear-gradient(180deg, rgba(255,255,255,0.045) 0%, rgba(255,255,255,0.018) 100%); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,0.09); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 8px 24px rgba(0,0,0,0.28); border-radius: 16px; padding: 15px 16px; direction: ltr; text-align: left; }' +
       '.pbrr-glass-card.hl { border-color: rgba(249,115,22,0.42); box-shadow: inset 0 1px 0 rgba(249,115,22,0.22), 0 0 28px rgba(249,115,22,0.08); }' +
       '.pbrr-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }' +
       '.pbrr-date { font-size: 14px; font-weight: 700; color: #e2e8f0; }' +
-      '.pbrr-badge { border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 800; }' +
+      '.pbrr-badge { border-radius: 999px; padding: 3px 10px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; }' +
       '.pbrr-badge.win { background: rgba(34,197,94,0.14); color: #4ade80; border: 1px solid rgba(34,197,94,0.32); }' +
       '.pbrr-badge.loss { background: rgba(239,68,68,0.14); color: #f87171; border: 1px solid rgba(239,68,68,0.32); }' +
       '.pbrr-badge.even { background: rgba(148,163,184,0.14); color: #cbd5e1; border: 1px solid rgba(148,163,184,0.28); }' +
-      '.pbrr-pnl { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; margin-bottom: 3px; direction: ltr; text-align: right; }' +
+      '.pbrr-pnl { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; margin-bottom: 3px; }' +
       '.pbrr-rounds { font-size: 12px; color: #94a3b8; margin-bottom: 11px; }' +
       '.pbrr-bals { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.07); }' +
       '.pbrr-bal-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }' +
       '.pbrr-bal-k { color: #94a3b8; }' +
-      '.pbrr-bal-v { font-weight: 700; color: #f8fafc; direction: ltr; }' +
-      '.pbrr-empty { text-align: center; padding: 34px 16px; color: #94a3b8; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; font-size: 14px; direction: rtl; }';
+      '.pbrr-bal-v { font-weight: 700; color: #f8fafc; }' +
+      '.pbrr-empty { text-align: center; padding: 34px 16px; color: #94a3b8; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; font-size: 14px; }';
     if (document.head) document.head.appendChild(s);
   }
 
@@ -149,12 +177,9 @@
       var m = (cur2.textContent || '').match(/([\d,]+(?:\.\d+)?)\s*AVS/i);
       if (m) {
         var v = parseFloat(m[1].replace(/,/g, ''));
-        if (isFinite(v)) {
-          var selPrefix = detectSelectedAccountPrefix();
-          if (!selPrefix) {
-            availableAvsCache = v;
-            try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
-          }
+        if (isFinite(v) && !detectSelectedAccountPrefix()) {
+          availableAvsCache = v;
+          try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
         }
       }
     } catch (_) {}
@@ -171,6 +196,8 @@
           for (var i = 0; i < json.accounts.length; i++) {
             var a = json.accounts[i];
             var addr = String(a.address || a.account || '').toLowerCase();
+            var nm = String(a.name || a.label || a.title || '').trim();
+            if (addr && nm) accountNames[addr] = nm;
             var raw = a.shares != null ? a.shares : (a.avs != null ? a.avs : (a.avsBalance != null ? a.avsBalance : null));
             if (raw != null) {
               var val = parseWei(raw);
@@ -188,6 +215,7 @@
           try {
             localStorage.setItem('__pb_last_avail_avs', String(sum));
             localStorage.setItem('__pb_last_acc_bals', JSON.stringify(accountBalances));
+            localStorage.setItem('__pb_last_acc_names', JSON.stringify(accountNames));
           } catch (_) {}
           if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
         }
@@ -274,8 +302,8 @@
     return { rounds: rounds, won: won, lost: lost, even: even, running: running, realisedAvs: realisedAvs };
   }
 
-  // ==================== RESULTS ROUND (Site Glass UI + Account Filter + Pull-to-Refresh) ====================
-  var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  // ==================== RESULTS ROUND (English, Site Glass UI, Official Account Picker) ====================
+  var EN_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   function toMs(ts) {
     if (!ts || !isFinite(ts)) return 0;
@@ -293,7 +321,7 @@
       return {
         key: y + '-' + pad2(m + 1),
         sortTs: new Date(y, m, 1).getTime(),
-        label: AR_MONTHS[m] + ' ' + y
+        label: EN_MONTHS[m] + ' ' + y
       };
     }
     if (mode === 'week') {
@@ -302,13 +330,13 @@
       var start = new Date(y, m, day - diffToSat);
       var end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
       var key = start.getFullYear() + '-' + pad2(start.getMonth() + 1) + '-' + pad2(start.getDate());
-      var lbl = start.getDate() + ' ' + AR_MONTHS[start.getMonth()] + ' – ' + end.getDate() + ' ' + AR_MONTHS[end.getMonth()] + ' ' + end.getFullYear();
+      var lbl = EN_MONTHS[start.getMonth()] + ' ' + start.getDate() + ' – ' + EN_MONTHS[end.getMonth()] + ' ' + end.getDate() + ', ' + end.getFullYear();
       return { key: key, sortTs: start.getTime(), label: lbl };
     }
     return {
       key: y + '-' + pad2(m + 1) + '-' + pad2(day),
       sortTs: new Date(y, m, day).getTime(),
-      label: 'يوم ' + day + ' ' + AR_MONTHS[m] + ' ' + y
+      label: EN_MONTHS[m] + ' ' + day + ', ' + y
     };
   }
 
@@ -346,7 +374,6 @@
     var list = Object.keys(groupsMap).map(function (k) { return groupsMap[k]; });
     list.sort(function (a, b) { return b.sortTs - a.sortTs; });
 
-    // Per-account or all-accounts available balance
     var baseAvail = null;
     if (selectedAcc === 'all') {
       if (availableAvsCache !== null && isFinite(availableAvsCache)) baseAvail = availableAvsCache;
@@ -395,7 +422,7 @@
         if (ptr) {
           ptr.style.height = pullDist + 'px';
           var txt = ptr.querySelector('span:last-child');
-          if (txt) txt.textContent = pullDist >= 52 ? 'أفلت للتحديث الآن' : 'اسحب للأسفل للتحديث';
+          if (txt) txt.textContent = pullDist >= 52 ? 'Release to refresh' : 'Pull down to refresh';
         }
       }
     }, { passive: true });
@@ -408,7 +435,7 @@
         if (ptr) {
           ptr.style.height = '44px';
           var txt = ptr.querySelector('span:last-child');
-          if (txt) txt.textContent = 'جارٍ التحديث...';
+          if (txt) txt.textContent = 'Refreshing…';
         }
         fetchAvailableAvsFromApi();
         fetchStatementIfNeeded(true);
@@ -428,52 +455,100 @@
 
     var allRows = statementCache || [];
     var accounts = [];
+    Object.keys(accountNames).forEach(function (acc) {
+      if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
+    });
+    Object.keys(accountBalances).forEach(function (acc) {
+      if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
+    });
     for (var a = 0; a < allRows.length; a++) {
       var acc = allRows[a].account;
       if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
     }
-    Object.keys(accountBalances).forEach(function (acc) {
-      if (acc && accounts.indexOf(acc) === -1) accounts.push(acc);
-    });
     if (resultsAccount !== 'all' && accounts.indexOf(resultsAccount) === -1) {
       resultsAccount = 'all';
     }
 
     var startLbl = resultsPeriod === 'day'
-      ? 'الرصيد بداية اليوم:'
-      : (resultsPeriod === 'week' ? 'الرصيد بداية الأسبوع:' : 'الرصيد بداية الشهر:');
+      ? 'Start of day'
+      : (resultsPeriod === 'week' ? 'Start of week' : 'Start of month');
     var endLbl = resultsPeriod === 'day'
-      ? 'الرصيد نهاية اليوم:'
-      : (resultsPeriod === 'week' ? 'الرصيد نهاية الأسبوع:' : 'الرصيد نهاية الشهر:');
+      ? 'End of day'
+      : (resultsPeriod === 'week' ? 'End of week' : 'End of month');
 
-    var accHtml = '';
-    if (accounts.length > 0) {
-      var opts = '<option value="all"' + (resultsAccount === 'all' ? ' selected' : '') + '>All accounts (' + accounts.length + ' smart accounts)</option>';
-      for (var k = 0; k < accounts.length; k++) {
-        opts += '<option value="' + escHtml(accounts[k]) + '"' + (resultsAccount === accounts[k] ? ' selected' : '') + '>' + escHtml(shortAddr(accounts[k])) + '</option>';
-      }
-      accHtml =
-        '<div class="pbrr-acc-card">' +
+    // Official site-style Smart Account picker (with name, initial avatar, short address & search!)
+    var selTitle = resultsAccount === 'all'
+      ? 'All accounts'
+      : (accountNames[resultsAccount] || shortAddr(resultsAccount));
+    var selSub = resultsAccount === 'all'
+      ? (accounts.length + ' smart accounts')
+      : shortAddr(resultsAccount);
+
+    var accMenuHtml = '';
+    if (resultsAccDropdownOpen) {
+      var q = resultsAccSearch.trim().toLowerCase();
+      var itemRows = [];
+      itemRows.push(
+        '<button type="button" class="pbrr-acc-item' + (resultsAccount === 'all' ? ' selected' : '') + '" data-rr-acc="all">' +
           '<div class="pbrr-acc-left">' +
-            '<div class="pbrr-acc-ico">💼</div>' +
-            '<div style="min-width:0;flex:1;">' +
-              '<span class="pbrr-acc-k">ACCOUNT</span>' +
-              '<select id="__pb_rr_acc" class="pbrr-acc-sel">' + opts + '</select>' +
-            '</div>' +
+            '<div class="pbrr-acc-avatar">' + SVG_ALL_ROUNDS + '</div>' +
+            '<div><span class="pbrr-acc-title">All accounts</span><span class="pbrr-acc-sub">' + accounts.length + ' smart accounts</span></div>' +
           '</div>' +
-          '<span class="live">LIVE</span>' +
+          '<span style="color:#f97316;font-weight:800;">' + (resultsAccount === 'all' ? '✓' : '') + '</span>' +
+        '</button>'
+      );
+      for (var k = 0; k < accounts.length; k++) {
+        var addr = accounts[k];
+        var nm = accountNames[addr] || shortAddr(addr);
+        if (q && nm.toLowerCase().indexOf(q) === -1 && addr.indexOf(q) === -1) continue;
+        var initial = nm.charAt(0).toUpperCase();
+        var balTag = accountBalances[addr] != null ? fmtAvs(accountBalances[addr], false) : '';
+        itemRows.push(
+          '<button type="button" class="pbrr-acc-item' + (resultsAccount === addr ? ' selected' : '') + '" data-rr-acc="' + escHtml(addr) + '">' +
+            '<div class="pbrr-acc-left">' +
+              '<div class="pbrr-acc-avatar">' + escHtml(initial) + '</div>' +
+              '<div><span class="pbrr-acc-title" dir="auto">' + escHtml(nm) + '</span><span class="pbrr-acc-sub">' + escHtml(shortAddr(addr)) + '</span></div>' +
+            '</div>' +
+            '<span style="font-size:12px;color:#94a3b8;font-weight:600;">' + escHtml(balTag) + (resultsAccount === addr ? ' <b style="color:#f97316;">✓</b>' : '') + '</span>' +
+          '</button>'
+        );
+      }
+      accMenuHtml =
+        '<div class="pbrr-acc-menu">' +
+          '<input id="__pb_rr_acc_search" type="text" class="pbrr-acc-search" placeholder="Search name or address" value="' + escHtml(resultsAccSearch) + '" />' +
+          itemRows.join('') +
         '</div>';
     }
 
+    var accHtml =
+      '<div class="pbrr-acc-row">' +
+        '<button type="button" id="__pb_rr_acc_btn" class="pbrr-acc-trigger' + (resultsAccDropdownOpen ? ' open' : '') + '">' +
+          '<div class="pbrr-acc-left">' +
+            '<div class="pbrr-acc-ico">' + SVG_WALLET + '</div>' +
+            '<div style="min-width:0;">' +
+              '<span class="pbrr-acc-k">ACCOUNT</span>' +
+              '<span class="pbrr-acc-title" dir="auto">' + escHtml(selTitle) + '</span>' +
+              '<span class="pbrr-acc-sub">' + escHtml(selSub) + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="pbrr-acc-right">' +
+            '<span class="pbrr-acc-count">' + accounts.length + '</span>' +
+            '<span style="color:#94a3b8;font-size:14px;">' + (resultsAccDropdownOpen ? '⌃' : '⌄') + '</span>' +
+          '</div>' +
+        '</button>' +
+        '<span class="live">LIVE</span>' +
+      '</div>' +
+      accMenuHtml;
+
     var listHtml = '';
     if (!statementCache && fetching) {
-      listHtml = '<div class="pbrr-empty">جارٍ حساب سجل الأيام بالـ AVS...</div>';
+      listHtml = '<div class="pbrr-empty">Loading your AVS results…</div>';
     } else if (!statementCache && lastError) {
-      listHtml = '<div class="pbrr-empty">تعذر تحميل السجل (' + escHtml(lastError) + ')</div>';
+      listHtml = '<div class="pbrr-empty">Could not load results (' + escHtml(lastError) + ')</div>';
     } else {
       var groups = buildPeriodGroups(allRows, resultsPeriod, resultsAccount);
       if (groups.length === 0) {
-        listHtml = '<div class="pbrr-empty">لا توجد جولات مغلقة بعد لهذا الحساب.</div>';
+        listHtml = '<div class="pbrr-empty">No settled rounds yet for this account.</div>';
       } else {
         var cards = [];
         for (var i = 0; i < groups.length; i++) {
@@ -481,14 +556,14 @@
           var isWin = g.pnl > 0.0049;
           var isLoss = g.pnl < -0.0049;
           var stateCls = isWin ? 'win' : (isLoss ? 'loss' : 'even');
-          var badgeTxt = isWin ? 'رابح' : (isLoss ? 'خاسر' : 'متعادل');
+          var badgeTxt = isWin ? 'PROFIT' : (isLoss ? 'LOSS' : 'EVEN');
           var pnlColor = isWin ? 'pb-ar-pos' : (isLoss ? 'pb-ar-neg' : '');
 
-          var parts = [];
-          if (g.won > 0) parts.push(g.won + ' ربح');
-          if (g.lost > 0) parts.push(g.lost + ' خسارة');
-          if (g.even > 0) parts.push(g.even + ' تعادل');
-          var roundsLine = 'في ' + g.count + ' جولة' + (parts.length ? ' (' + parts.join(' · ') + ')' : '');
+          var parts = [g.count + (g.count === 1 ? ' round' : ' rounds')];
+          if (g.won > 0) parts.push(g.won + ' won');
+          if (g.lost > 0) parts.push(g.lost + ' lost');
+          if (g.even > 0) parts.push(g.even + ' even');
+          var roundsLine = parts.join(' · ');
 
           var balHtml = '';
           if (g.startBal !== null && g.endBal !== null) {
@@ -515,28 +590,27 @@
       }
     }
 
-    // Reuse the site's exact .mp / .wrap / .hero / .st-links / .seg classes!
     resultsOverlay.innerHTML =
-      '<div id="__pb_rr_ptr" class="pbrr-ptr"><span class="pbrr-ptr-spin"></span><span>اسحب للأسفل للتحديث</span></div>' +
+      '<div id="__pb_rr_ptr" class="pbrr-ptr"><span class="pbrr-ptr-spin"></span><span>Pull down to refresh</span></div>' +
       '<div class="mp st">' +
         '<main class="wrap">' +
           '<section class="hero">' +
             '<div>' +
               '<div class="kick">Results round</div>' +
               '<h1>Results Round</h1>' +
-              '<p class="lead">سجل أرباحك وخسائرك اليومية والأسبوعية والشهرية بالـ AVS الصافي — يتحدث تلقائياً وفورياً.</p>' +
-            '</div>' +
-            '<div class="st-links">' +
-              '<button type="button" id="__pb_rr_back" class="st-ghost">← Back</button>' +
-              '<button type="button" id="__pb_rr_allrounds" class="st-ghost">All Rounds</button>' +
+              '<p class="lead">Your daily, weekly, and monthly pure AVS profit &amp; loss — updated automatically.</p>' +
+              '<div class="pbrr-nav-row">' +
+                '<button type="button" id="__pb_rr_back" class="pbrr-nav-btn">← Back</button>' +
+                '<button type="button" id="__pb_rr_allrounds" class="pbrr-nav-btn primary">' + SVG_ALL_ROUNDS + '<span>Go to All Rounds →</span></button>' +
+              '</div>' +
             '</div>' +
           '</section>' +
           accHtml +
           '<div class="bar1">' +
             '<div class="seg" role="group" aria-label="Period" style="width:100%;display:grid;grid-template-columns:repeat(3,1fr);">' +
-              '<button type="button" data-rr-p="day"' + (resultsPeriod === 'day' ? ' class="on"' : '') + '>يومي</button>' +
-              '<button type="button" data-rr-p="week"' + (resultsPeriod === 'week' ? ' class="on"' : '') + '>أسبوعي</button>' +
-              '<button type="button" data-rr-p="month"' + (resultsPeriod === 'month' ? ' class="on"' : '') + '>شهري</button>' +
+              '<button type="button" data-rr-p="day"' + (resultsPeriod === 'day' ? ' class="on"' : '') + '>Daily</button>' +
+              '<button type="button" data-rr-p="week"' + (resultsPeriod === 'week' ? ' class="on"' : '') + '>Weekly</button>' +
+              '<button type="button" data-rr-p="month"' + (resultsPeriod === 'month' ? ' class="on"' : '') + '>Monthly</button>' +
             '</div>' +
           '</div>' +
           '<div class="pbrr-list">' + listHtml + '</div>' +
@@ -552,10 +626,30 @@
       openAllRoundsViaSpa();
     });
 
-    var accSel = resultsOverlay.querySelector('#__pb_rr_acc');
-    if (accSel) {
-      accSel.addEventListener('change', function (e) {
-        resultsAccount = e.target.value || 'all';
+    var accBtn = resultsOverlay.querySelector('#__pb_rr_acc_btn');
+    if (accBtn) {
+      accBtn.addEventListener('click', function () {
+        resultsAccDropdownOpen = !resultsAccDropdownOpen;
+        renderResultsRound();
+      });
+    }
+
+    var accSearchEl = resultsOverlay.querySelector('#__pb_rr_acc_search');
+    if (accSearchEl) {
+      accSearchEl.focus();
+      accSearchEl.setSelectionRange(accSearchEl.value.length, accSearchEl.value.length);
+      accSearchEl.addEventListener('input', function (e) {
+        resultsAccSearch = e.target.value || '';
+        renderResultsRound();
+      });
+    }
+
+    var accItems = resultsOverlay.querySelectorAll('[data-rr-acc]');
+    for (var m = 0; m < accItems.length; m++) {
+      accItems[m].addEventListener('click', function () {
+        resultsAccount = this.getAttribute('data-rr-acc') || 'all';
+        resultsAccDropdownOpen = false;
+        resultsAccSearch = '';
         renderResultsRound();
       });
     }
@@ -578,7 +672,6 @@
       document.body.appendChild(resultsOverlay);
       setupResultsPullToRefresh(resultsOverlay);
     }
-    // Align top edge neatly under the site's navbar if present
     var nav = document.querySelector('header.navbar');
     resultsOverlay.style.top = (nav ? Math.round(nav.getBoundingClientRect().height) : 56) + 'px';
     resultsOverlay.style.display = 'block';
@@ -602,6 +695,7 @@
 
   function closeResultsRound() {
     if (resultsOverlay) resultsOverlay.style.display = 'none';
+    resultsAccDropdownOpen = false;
     if (resultsRefreshTimer) {
       clearInterval(resultsRefreshTimer);
       resultsRefreshTimer = null;
@@ -616,7 +710,6 @@
   window.__pbCloseAllRounds = closeResultsRound;
   window.__pbOpenResultsRound = openResultsRound;
 
-  // Close Results Round automatically if user taps bottom nav bar items
   document.addEventListener('click', function (e) {
     if (!resultsOverlay || resultsOverlay.style.display === 'none') return;
     if (e.target && e.target.closest && e.target.closest('.pbnav, header.navbar')) {
@@ -713,7 +806,6 @@
   function injectNotificationControls() {
     var globalEnabled = getPhoneNotifState();
 
-    // 1. Inside Creator Alerts modal (.cr-portal): true per-creator multi-channel + Off sync + Save commit!
     var modal = document.querySelector('.cr-portal');
     if (modal) {
       var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
@@ -744,17 +836,12 @@
           e.stopPropagation();
           modal.__pbDraftPhone = !modal.__pbDraftPhone;
           if (modal.__pbDraftPhone) {
-            // Ensure the site bell channel is enabled so Android receives this creator's alerts
-            if (offInput && offInput.checked && siteInput) {
-              siteInput.click();
-            } else if (tgInput && tgInput.checked && bothInput) {
-              bothInput.click();
-            }
+            if (offInput && offInput.checked && siteInput) siteInput.click();
+            else if (tgInput && tgInput.checked && bothInput) bothInput.click();
           }
           syncModalVisual(modal);
         });
 
-        // Clicking "Off" immediately turns OFF Phone alerts too!
         if (offLabel && !offLabel.__pbOffHooked) {
           offLabel.__pbOffHooked = true;
           offLabel.addEventListener('click', function () {
@@ -763,7 +850,6 @@
           });
         }
 
-        // Commit per-creator Phone preference ONLY when user presses "Save"
         if (saveBtn && !saveBtn.__pbSaveHooked) {
           saveBtn.__pbSaveHooked = true;
           saveBtn.addEventListener('click', function () {
@@ -785,7 +871,6 @@
       }
     }
 
-    // 2. Inside Bell Notifications panel: quick global toggle for all followed creators
     var bellPanel = document.querySelector('[data-testid="panel-notifications"]');
     if (bellPanel) {
       var head = bellPanel.querySelector('.alerts-head');
@@ -795,7 +880,7 @@
         bar.id = '__pb_bell_phone_notif';
         bar.className = 'pb-bell-phone-bar';
         bar.innerHTML =
-          '<span>🔔 إشعارات الهاتف لكل المتابَعين</span>' +
+          '<span>🔔 Phone notifications (all)</span>' +
           '<button type="button" class="pb-phone-notif-btn"></button>';
         var bb = bar.querySelector('button');
         bb.addEventListener('click', function (e) {
@@ -808,7 +893,7 @@
       if (bar) {
         var b2 = bar.querySelector('button');
         if (b2) {
-          b2.textContent = globalEnabled ? 'مفعّل ✓' : 'تفعيل';
+          b2.textContent = globalEnabled ? 'On ✓' : 'Off';
           b2.className = 'pb-phone-notif-btn' + (globalEnabled ? ' on' : '');
         }
       }
@@ -821,25 +906,25 @@
     if (!phoneOption) return;
     var isOff = !!(offInput && offInput.checked);
     if (isOff) modal.__pbDraftPhone = false;
-    if (modal.__pbDraftPhone && !isOff) {
-      phoneOption.classList.add('pb-radio-selected');
-    } else {
-      phoneOption.classList.remove('pb-radio-selected');
-    }
+    if (modal.__pbDraftPhone && !isOff) phoneOption.classList.add('pb-radio-selected');
+    else phoneOption.classList.remove('pb-radio-selected');
   }
 
   function injectNavButtons() {
+    // 1. Profile / Dashboard buttons: add SVG icons + move orange Creator Hub button to LAST + remove bleeding glow!
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
     var hubStmt = document.querySelector('[data-testid="link-hub-statement"]');
     var hubParent = (hubPos && hubPos.parentElement) || (hubStmt && hubStmt.parentElement);
     if (hubParent) {
       var cls = (hubPos && hubPos.className) ? hubPos.className : 'ghost';
+      var creatorHubBtn = hubParent.querySelector('a[href="/creator-hub"], button[data-testid*="creator"]');
+
       if (!hubParent.querySelector('#__pb_nav_allrounds_hub')) {
         var btn = document.createElement('button');
         btn.id = '__pb_nav_allrounds_hub';
         btn.type = 'button';
         btn.className = cls;
-        btn.textContent = 'All Rounds';
+        btn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds</span>';
         btn.addEventListener('click', function (e) { e.preventDefault(); openAllRoundsViaSpa(); });
         hubParent.appendChild(btn);
       }
@@ -848,20 +933,28 @@
         rBtn.id = '__pb_nav_results_hub';
         rBtn.type = 'button';
         rBtn.className = cls;
-        rBtn.textContent = 'Results Round';
+        rBtn.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round</span>';
         rBtn.addEventListener('click', function (e) { e.preventDefault(); openResultsRound(); });
         hubParent.appendChild(rBtn);
       }
+      // Move orange Creator Hub button to the VERY END and remove outer bleeding glow
+      if (creatorHubBtn) {
+        creatorHubBtn.classList.add('pb-hub-clean-orange');
+        if (hubParent.lastElementChild !== creatorHubBtn) {
+          hubParent.appendChild(creatorHubBtn);
+        }
+      }
     }
 
-    var stLinks = document.querySelector('.st-links');
+    // 2. Rounds Statement page ONLY (explicitly exclude #__pb_rr_overlay!)
+    var stLinks = document.querySelector('[data-testid="page-statement"] .st-links');
     if (stLinks) {
       if (!stLinks.querySelector('#__pb_nav_allrounds_st')) {
         var stBtn = document.createElement('button');
         stBtn.id = '__pb_nav_allrounds_st';
         stBtn.type = 'button';
         stBtn.className = 'st-ghost';
-        stBtn.textContent = 'All Rounds';
+        stBtn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds</span>';
         stBtn.addEventListener('click', function (e) { e.preventDefault(); openAllRoundsViaSpa(); });
         stLinks.appendChild(stBtn);
       }
@@ -870,12 +963,13 @@
         stRes.id = '__pb_nav_results_st';
         stRes.type = 'button';
         stRes.className = 'st-ghost';
-        stRes.textContent = 'Results Round';
+        stRes.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round</span>';
         stRes.addEventListener('click', function (e) { e.preventDefault(); openResultsRound(); });
         stLinks.appendChild(stRes);
       }
     }
 
+    // 3. Inside My Positions / All Rounds hero
     var posHero = document.querySelector('[data-testid="page-positions"] .hero');
     if (posHero) {
       var row = posHero.querySelector('#__pb_pos_btn_row');
@@ -894,7 +988,7 @@
           var rrBtn = document.createElement('button');
           rrBtn.type = 'button';
           rrBtn.className = 'pb-ar-pill';
-          rrBtn.textContent = 'Results Round';
+          rrBtn.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round →</span>';
           rrBtn.addEventListener('click', function () { openResultsRound(); });
           row.appendChild(rrBtn);
 
@@ -912,7 +1006,7 @@
           var arBtn = document.createElement('button');
           arBtn.type = 'button';
           arBtn.className = 'pb-ar-pill';
-          arBtn.textContent = 'All Rounds';
+          arBtn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds →</span>';
           arBtn.addEventListener('click', function () {
             allRoundsActive = true;
             fetchStatementIfNeeded(true);
@@ -923,7 +1017,7 @@
           var rrBtn2 = document.createElement('button');
           rrBtn2.type = 'button';
           rrBtn2.className = 'pb-ar-pill ghost-pill';
-          rrBtn2.textContent = 'Results Round';
+          rrBtn2.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round →</span>';
           rrBtn2.addEventListener('click', function () { openResultsRound(); });
           row.appendChild(rrBtn2);
         }
