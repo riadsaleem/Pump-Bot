@@ -516,20 +516,54 @@ object WebViewHolder {
                 } catch (_) {}
               }, true);
 
+              // Track manual clicks on Sign in / Log in / Profile so we NEVER auto-bypass when user wants to log in!
+              document.addEventListener('click', function(e) {
+                try {
+                  var el = e.target && e.target.closest ? e.target.closest('a, button, [role="button"]') : null;
+                  if (!el) return;
+                  var href = (el.getAttribute('href') || '').toLowerCase();
+                  var txt = (el.innerText || el.textContent || '').trim().toLowerCase();
+                  var aria = (el.getAttribute('aria-label') || '').toLowerCase();
+                  if (href.indexOf('/login') !== -1 || href.indexOf('/signup') !== -1 || href.indexOf('/profile') !== -1 ||
+                      txt.indexOf('sign in') !== -1 || txt.indexOf('log in') !== -1 || txt.indexOf('sign up') !== -1 ||
+                      aria.indexOf('profile') !== -1 || aria.indexOf('account') !== -1 || aria.indexOf('sign in') !== -1) {
+                    try { sessionStorage.setItem('__pb_explorer_bypass_done', '1'); } catch (_) {}
+                  }
+                } catch (_) {}
+              }, true);
+
               function tryBypassExplorer() {
-                var now = Date.now();
-                if (now - lastExplorerClickAt < 1500) return false;
-                var nodes = document.querySelectorAll('button, a, [role="button"]');
-                for (var i = 0; i < nodes.length; i++) {
-                  var el = nodes[i];
-                  if (el.offsetParent === null) continue;
-                  var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
-                  if (txt.indexOf('continue as explorer') !== -1) {
+                try {
+                  // Only bypass the automatic cold-start login gate ONCE per session.
+                  // Never kick the user out when they explicitly open Sign in / Sign up!
+                  if (sessionStorage.getItem('__pb_explorer_bypass_done') === '1') return false;
+                  var p = (location.pathname || '').toLowerCase();
+                  if (p.indexOf('/signup') === 0 || p.indexOf('/forgot') === 0 || p.indexOf('/verify') !== -1) {
+                    sessionStorage.setItem('__pb_explorer_bypass_done', '1');
+                    return false;
+                  }
+                  var now = Date.now();
+                  if (now - lastExplorerClickAt < 1500) return false;
+                  var ex = document.querySelector('[data-testid="link-auth-explore"]');
+                  if (ex && ex.offsetParent !== null) {
                     lastExplorerClickAt = now;
-                    el.click();
+                    sessionStorage.setItem('__pb_explorer_bypass_done', '1');
+                    ex.click();
                     return true;
                   }
-                }
+                  var nodes = document.querySelectorAll('button, a, [role="button"]');
+                  for (var i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    if (el.offsetParent === null) continue;
+                    var txt = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                    if (txt.indexOf('continue as explorer') !== -1) {
+                      lastExplorerClickAt = now;
+                      sessionStorage.setItem('__pb_explorer_bypass_done', '1');
+                      el.click();
+                      return true;
+                    }
+                  }
+                } catch (_) {}
                 return false;
               }
 
