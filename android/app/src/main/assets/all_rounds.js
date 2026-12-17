@@ -48,7 +48,7 @@
       '.pb-ar-card > :not(.pb-ar-slot) { display: none !important; }' +
       '.pb-ar-slot { display: contents; }' +
       '.pb-ar-hide-wd { display: none !important; }' +
-      '.pb-ar-closed-wrap > :not(.pb-ar-closed-num) { display: none !important; }' +
+      '.pb-ar-closed-orig { display: none !important; }' +
       '.pb-ar-swap-avs { display: flex !important; flex-direction: column !important; }' +
       '.pb-ar-swap-avs > span { order: 1 !important; }' +
       '.pb-ar-swap-avs > small.cur2 { order: 2 !important; font-size: 1.35em !important; font-weight: 800 !important; line-height: 1.25 !important; margin-top: 2px !important; }' +
@@ -62,10 +62,11 @@
       '.pb-phone-notif-btn { flex-shrink: 0; border-radius: 9px; padding: 6px 12px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid rgba(255,255,255,0.18); background: #262626; color: #e2e8f0; }' +
       '.pb-phone-notif-btn.on { background: #f97316; color: #0b0d12; border-color: #f97316; }' +
       '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }' +
-      '.pb-radio-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
-      '.pb-radio-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; }' +
-      '.pb-suppress-native-radio { border-color: rgba(255,255,255,0.09) !important; background: rgba(255,255,255,0.02) !important; }' +
-      '.pb-suppress-native-radio .cr-radio { border-color: rgba(255,255,255,0.28) !important; box-shadow: none !important; background: transparent !important; }' +
+      '.pb-alert-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
+      '.pb-alert-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; background: #f97316 !important; }' +
+      '.pb-alert-unselected { border-color: rgba(255,255,255,0.09) !important; background: rgba(255,255,255,0.02) !important; }' +
+      '.pb-alert-unselected .cr-radio { border-color: rgba(255,255,255,0.28) !important; box-shadow: none !important; background: transparent !important; }' +
+      '.pb-alert-unselected .cr-radio::after, .pb-alert-unselected .cr-radio::before { content: none !important; display: none !important; background: transparent !important; box-shadow: none !important; opacity: 0 !important; transform: scale(0) !important; }' +
       /* Clean up Profile Creator Hub orange button outer bleed glow */
       '.pb-hub-clean-orange { box-shadow: none !important; filter: none !important; }' +
       /* Results Round: native site canvas, English typography, exact smart account dropdown */
@@ -230,8 +231,8 @@
   function fetchStatementIfNeeded(force) {
     var now = Date.now();
     if (fetching) return;
-    if (!force && statementCache && (now - lastFetchAt < 15000)) return;
-    if (!force && lastError && (now - lastFetchAt < 6000)) return;
+    if (!force && statementCache && (now - lastFetchAt < 4000)) return;
+    if (!force && lastError && (now - lastFetchAt < 3000)) return;
     fetching = true;
     fetch('/avs/v2/pb2/statement', { cache: 'no-store', credentials: 'same-origin' })
       .then(function (r) {
@@ -694,7 +695,7 @@
         fetchAvailableAvsFromApi();
         fetchStatementIfNeeded(true);
       }
-    }, 15000);
+    }, 5000);
   }
 
   function closeResultsRound() {
@@ -823,10 +824,174 @@
     } catch (_) {}
   }
 
+  // ---- Creator Alerts: ONE integral radio group of 6 (v1.0.26) ----
+  // Modes: site | telegram | both | phone | all | off. Exactly one is
+  // selected at all times. Added Phone/All options are real radios in
+  // the native name="cr-alerts" group, in the same list, same label
+  // structure/classes. The site server only knows site/telegram/both/
+  // off, so each mode maps to a native value + phone bridge state,
+  // committed ONLY on Save (Cancel/X/backdrop commits nothing).
+  function pbAlertInitialMode(nativeVal, phoneOn, phoneOnly) {
+    if (phoneOn) {
+      if (phoneOnly) return 'phone';
+      if (nativeVal === 'both') return 'all';
+      if (nativeVal === 'off') return 'phone';
+      // Legacy: phone on + site/telegram, no phoneOnly flag. The old
+      // build treated this as phone-only; preserve that meaning.
+      return 'phone';
+    }
+    return nativeVal || 'off';
+  }
+
+  function pbAlertSaveMapping(mode) {
+    switch (mode) {
+      case 'phone': return { native: 'off', phone: true, phoneOnly: true };
+      case 'all': return { native: 'both', phone: true, phoneOnly: false };
+      case 'telegram': return { native: 'telegram', phone: false, phoneOnly: false };
+      case 'both': return { native: 'both', phone: false, phoneOnly: false };
+      case 'off': return { native: 'off', phone: false, phoneOnly: false };
+      case 'site':
+      default: return { native: 'site', phone: false, phoneOnly: false };
+    }
+  }
+
+  // Paint exactly one selected option. Entries: [{mode,label,input}].
+  // Visual state comes from the mode state machine, never from which
+  // native input React last checked, so a React re-render cannot
+  // resurrect a second orange dot.
+  function pbAlertApplyVisual(entries, mode) {
+    var selectedCount = 0;
+    entries.forEach(function (e) {
+      if (!e || !e.label) return;
+      var sel = e.mode === mode;
+      if (sel) selectedCount++;
+      e.label.classList.toggle('pb-alert-selected', sel);
+      e.label.classList.toggle('pb-alert-unselected', !sel);
+      e.label.classList.remove('pb-radio-selected');
+      e.label.classList.remove('pb-suppress-native-radio');
+      if (!sel) {
+        e.label.classList.remove('on');
+        e.label.classList.remove('checked');
+        e.label.classList.remove('active');
+      }
+      if (e.input) e.input.checked = sel;
+      try { e.label.setAttribute('aria-checked', sel ? 'true' : 'false'); } catch (_) {}
+    });
+    return selectedCount;
+  }
+
+  // Commit phone state for a mode. Called ONLY from the Save handler.
+  function pbAlertCommit(mode, creator, bridge, setPhoneOnlyFn) {
+    var map = pbAlertSaveMapping(mode);
+    if (creator && setPhoneOnlyFn) setPhoneOnlyFn(creator, map.phoneOnly);
+    if (creator && bridge && bridge.setCreatorPhoneEnabled) {
+      bridge.setCreatorPhoneEnabled(creator, map.phone);
+    }
+    return map;
+  }
+
+  function pbAlertEntries(modal) {
+    var modes = ['site', 'telegram', 'both', 'phone', 'all', 'off'];
+    var entries = [];
+    modes.forEach(function (mode) {
+      var input = modal.querySelector('input[name="cr-alerts"][value="' + mode + '"]');
+      var label = input ? input.closest('label') : null;
+      if (label) {
+        label.setAttribute('data-pb-alert-mode', mode);
+        entries.push({ mode: mode, label: label, input: input });
+      }
+    });
+    return entries;
+  }
+
+  function pbAlertNativeInput(modal, nativeVal) {
+    return modal.querySelector('input[name="cr-alerts"][value="' + nativeVal + '"]');
+  }
+
+  function syncModalVisual(modal) {
+    if (!modal || !modal.__pbAlertMode) return;
+    var entries = pbAlertEntries(modal);
+    if (entries.length) pbAlertApplyVisual(entries, modal.__pbAlertMode);
+  }
+
+  function pbAlertScheduleSync(modal) {
+    syncModalVisual(modal);
+    var later = function () { syncModalVisual(modal); };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(later);
+    setTimeout(later, 0);
+    setTimeout(later, 50);
+    setTimeout(later, 150);
+  }
+
+  // Push the mapped native value into the site's React state by
+  // clicking that native radio, then repaint our single selection.
+  // The applying guard stops our own capture handler recursing.
+  function pbAlertSyncNativeState(modal) {
+    var map = pbAlertSaveMapping(modal.__pbAlertMode);
+    var input = pbAlertNativeInput(modal, map.native);
+    if (input) {
+      modal.__pbAlertApplying = true;
+      try { input.click(); } catch (_) {}
+      modal.__pbAlertApplying = false;
+    }
+    pbAlertScheduleSync(modal);
+  }
+
+  function pbAlertSetMode(modal, mode) {
+    modal.__pbAlertMode = mode;
+    syncModalVisual(modal);
+    pbAlertSyncNativeState(modal);
+  }
+
+  function pbAlertRestoreInitial(modal) {
+    // Cancel/X/backdrop: commit nothing. Put the site's React state
+    // back to the value it had when the modal opened, so reopening
+    // shows the saved preference, not the cancelled pick.
+    if (!modal.__pbAlertInitialMode) return;
+    modal.__pbAlertMode = modal.__pbAlertInitialMode;
+    var input = pbAlertNativeInput(modal, modal.__pbAlertInitialNative);
+    if (input) {
+      modal.__pbAlertApplying = true;
+      try { input.click(); } catch (_) {}
+      modal.__pbAlertApplying = false;
+    }
+    pbAlertScheduleSync(modal);
+  }
+
+  function pbAlertInitModal(modal) {
+    var creatorName = extractModalCreator(modal);
+    var nativeVal = 'off';
+    ['site', 'telegram', 'both', 'off'].forEach(function (v) {
+      var inp = pbAlertNativeInput(modal, v);
+      if (inp && inp.checked) nativeVal = v;
+    });
+    var phoneOn = getCreatorPhoneState(creatorName);
+    // Legacy phone-only saves left native=site with phone on; the
+    // phoneOnly set is what distinguishes phone from all there.
+    var phoneOnly = getPhoneOnlySet().indexOf(creatorName) !== -1;
+    modal.__pbCreatorName = creatorName;
+    modal.__pbAlertInitialNative = nativeVal;
+    modal.__pbAlertInitialMode = pbAlertInitialMode(nativeVal, phoneOn, phoneOnly);
+    modal.__pbAlertMode = modal.__pbAlertInitialMode;
+    // If the mapped native value differs from what the site loaded
+    // (legacy phone-only: native site -> must become off), push it
+    // into React state now, long before Save is pressed.
+    if (pbAlertSaveMapping(modal.__pbAlertMode).native !== nativeVal) {
+      pbAlertSyncNativeState(modal);
+    } else {
+      pbAlertScheduleSync(modal);
+    }
+  }
+
+  var pbAlertLastModal = null;
+  var pbAlertModalWasVisible = false;
+
   function injectNotificationControls() {
     var globalEnabled = getPhoneNotifState();
 
     // Suppress in-site top toast for creators set to "On Phone ONLY"
+    // (legacy fallback; new phone-only saves set native=off, so the
+    // site should not banner at all).
     try {
       var phoneOnlyList = getPhoneOnlySet();
       if (phoneOnlyList.length > 0) {
@@ -842,103 +1007,155 @@
       }
     } catch (_) {}
 
-    // 1. Inside Creator Alerts modal (.cr-portal): 6 clean mutually-exclusive options!
-    //    On the site | On Telegram | Both | On Phone (Pump Bot app) | All channels | Off
+    // 1. Inside Creator Alerts modal (.cr-portal): 6 options, ONE
+    //    integral radio group, exactly one selected at all times.
+    //    On the site | On Telegram | Both | On Phone | All | Off
     var modal = document.querySelector('.cr-portal');
+    if (!modal) {
+      pbAlertLastModal = null;
+      pbAlertModalWasVisible = false;
+    }
     if (modal) {
-      var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
-      var siteInput = modal.querySelector('input[name="cr-alerts"][value="site"]');
-      var tgInput = modal.querySelector('input[name="cr-alerts"][value="telegram"]');
-      var bothInput = modal.querySelector('input[name="cr-alerts"][value="both"]');
+      var offInput = pbAlertNativeInput(modal, 'off');
       var offLabel = offInput ? offInput.closest('label') : null;
-      var siteLabel = siteInput ? siteInput.closest('label') : null;
-      var tgLabel = tgInput ? tgInput.closest('label') : null;
-      var bothLabel = bothInput ? bothInput.closest('label') : null;
       var listParent = offLabel ? offLabel.parentElement : null;
       var saveBtn = modal.querySelector('[data-testid="button-alerts-save"]');
-      var phoneOption = modal.querySelector('#__pb_modal_phone_option');
 
-      if (!phoneOption && listParent && offLabel) {
-        var creatorName = extractModalCreator(modal);
-        var hasPhone = !(offInput && offInput.checked) && getCreatorPhoneState(creatorName);
-        var isPhoneOnlySaved = getPhoneOnlySet().indexOf(creatorName) !== -1;
-        modal.__pbCreatorName = creatorName;
-        // mode: 'native' | 'phone_only' | 'all'
-        modal.__pbCustomMode = hasPhone
-          ? (isPhoneOnlySaved ? 'phone_only' : (bothInput && bothInput.checked ? 'all' : 'phone_only'))
-          : 'native';
-
+      if (listParent && offLabel) {
+        // Create (or upgrade legacy checkbox) Phone/All options as
+        // real radios in the native group, same list, before Off.
         var baseCls = offLabel.className.replace(/\bon\b|\bchecked\b|\bactive\b/g, '').trim();
-
-        // Option A: On Phone ONLY
-        phoneOption = document.createElement('label');
-        phoneOption.id = '__pb_modal_phone_option';
-        phoneOption.className = baseCls;
-        phoneOption.innerHTML =
-          '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
-          '<span class="cr-radio" aria-hidden="true"></span>' +
-          '<span><b>On Phone (Pump Bot app)</b><small>Phone notification only — no Telegram and no site banner.</small></span>';
-
-        phoneOption.addEventListener('click', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          modal.__pbCustomMode = 'phone_only';
-          if (siteInput && !siteInput.checked) siteInput.click();
-          setTimeout(function () { syncModalVisual(modal); }, 20);
-        });
-
-        // Option B: All channels (Site + Telegram + Phone)
-        var allOption = document.createElement('label');
-        allOption.id = '__pb_modal_all_option';
-        allOption.className = baseCls;
-        allOption.innerHTML =
-          '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
-          '<span class="cr-radio" aria-hidden="true"></span>' +
-          '<span><b>All channels</b><small>On the site, on Telegram, and on your Phone.</small></span>';
-
-        allOption.addEventListener('click', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          modal.__pbCustomMode = 'all';
-          if (bothInput && !bothInput.checked) bothInput.click();
-          setTimeout(function () { syncModalVisual(modal); }, 20);
-        });
-
-        // Clicking any native option (Site / Telegram / Both / Off) cleanly switches back to 'native' (unselects Phone!)
-        [siteLabel, tgLabel, bothLabel, offLabel].forEach(function (lbl) {
-          if (lbl && !lbl.__pbNativeHooked) {
-            lbl.__pbNativeHooked = true;
-            lbl.addEventListener('click', function () {
-              modal.__pbCustomMode = 'native';
-              setTimeout(function () { syncModalVisual(modal); }, 20);
-            });
+        var defs = [
+          { id: '__pb_modal_phone_option', mode: 'phone', title: 'On Phone (Pump Bot app)', sub: 'Phone notification only — no Telegram and no site banner.' },
+          { id: '__pb_modal_all_option', mode: 'all', title: 'All channels', sub: 'On the site, on Telegram, and on your Phone.' }
+        ];
+        defs.forEach(function (def) {
+          var opt = modal.querySelector('#' + def.id);
+          if (!opt) {
+            opt = document.createElement('label');
+            opt.id = def.id;
+            opt.className = baseCls;
+            opt.innerHTML =
+              '<input type="radio" name="cr-alerts" value="' + def.mode + '" style="position:absolute;opacity:0;pointer-events:none;" />' +
+              '<span class="cr-radio" aria-hidden="true"></span>' +
+              '<span><b>' + def.title + '</b><small>' + def.sub + '</small></span>';
+          } else {
+            // Upgrade any legacy checkbox option in place.
+            var inp = opt.querySelector('input');
+            if (inp) {
+              inp.type = 'radio';
+              inp.name = 'cr-alerts';
+              inp.value = def.mode;
+            }
+            if (!opt.querySelector('.cr-radio')) {
+              var dot = document.createElement('span');
+              dot.className = 'cr-radio';
+              dot.setAttribute('aria-hidden', 'true');
+              opt.insertBefore(dot, opt.children[1] || null);
+            }
+          }
+          opt.setAttribute('data-pb-alert-mode', def.mode);
+          // Order: ... Both | Phone | All | Off (insert in def order
+          // immediately before Off; idempotent on every tick).
+          if (opt.parentElement !== listParent || opt.nextElementSibling !== offLabel) {
+            // Phone must end up before All: insert All before Off
+            // first is wrong, so only move when out of place and
+            // rely on def order + nextSibling checks converging.
+            listParent.insertBefore(opt, offLabel);
           }
         });
+        // Enforce Phone immediately before All immediately before Off.
+        var phoneOpt = modal.querySelector('#__pb_modal_phone_option');
+        var allOpt = modal.querySelector('#__pb_modal_all_option');
+        if (phoneOpt && allOpt && phoneOpt.nextElementSibling !== allOpt) {
+          listParent.insertBefore(phoneOpt, allOpt);
+        }
+        if (allOpt && allOpt.nextElementSibling !== offLabel) {
+          listParent.insertBefore(allOpt, offLabel);
+        }
 
-        // Commit ONLY when user presses "Save"
-        if (saveBtn && !saveBtn.__pbSaveHooked) {
-          saveBtn.__pbSaveHooked = true;
-          saveBtn.addEventListener('click', function () {
-            try {
-              var finalOff = !!(offInput && offInput.checked);
-              var mode = finalOff ? 'native' : (modal.__pbCustomMode || 'native');
-              var enablePhone = (mode === 'phone_only' || mode === 'all');
-              var cname = modal.__pbCreatorName || extractModalCreator(modal);
-              if (cname) {
-                setCreatorPhoneOnly(cname, mode === 'phone_only');
-                if (window.PumpBotBridge && window.PumpBotBridge.setCreatorPhoneEnabled) {
-                  window.PumpBotBridge.setCreatorPhoneEnabled(cname, enablePhone);
+        // One capture-phase click handler for the whole modal:
+        // option picks, Save commit, Cancel/X/backdrop restore.
+        if (!modal.__pbAlertHooked) {
+          modal.__pbAlertHooked = true;
+          modal.addEventListener('click', function (e) {
+            if (modal.__pbAlertApplying) return;
+            var target = e.target;
+            // Save: commit phone state for the current single mode.
+            // Native mapped value was already pushed into React state
+            // at pick/init time; re-assert it before site handler.
+            var saveEl = target.closest ? target.closest('[data-testid="button-alerts-save"]') : null;
+            if (saveEl) {
+              try {
+                var mode = modal.__pbAlertMode || 'off';
+                var map = pbAlertSaveMapping(mode);
+                var mapped = pbAlertNativeInput(modal, map.native);
+                // Only click mapped if React may not hold it yet:
+                // when a different native radio is the checked one
+                // in DOM and mode is a native mode. For phone/all,
+                // selection-time click already set React state.
+                if (mapped && mode === map.native && !mapped.checked) {
+                  modal.__pbAlertApplying = true;
+                  try { mapped.click(); } catch (_) {}
+                  modal.__pbAlertApplying = false;
                 }
+                var cname = modal.__pbCreatorName || extractModalCreator(modal);
+                pbAlertCommit(mode, cname, window.PumpBotBridge, setCreatorPhoneOnly);
+                modal.__pbAlertInitialMode = mode;
+                modal.__pbAlertInitialNative = map.native;
+              } catch (_) {}
+              return; // let the site Save handler proceed
+            }
+            // Cancel / X / backdrop: commit nothing, restore initial.
+            var btn = target.closest ? target.closest('button') : null;
+            var btnText = btn ? (btn.textContent || '').trim() : '';
+            var isCancel = btn && (/^cancel$/i.test(btnText) || btnText === '×' || btnText === '✕' ||
+              (btn.getAttribute && /close|cancel/i.test(btn.getAttribute('aria-label') || '')));
+            var isBackdrop = target === modal;
+            if (isCancel || isBackdrop) {
+              pbAlertRestoreInitial(modal);
+              return; // let the site close the modal
+            }
+            // Option pick: any of the 6 labels.
+            var label = target.closest ? target.closest('label[data-pb-alert-mode]') : null;
+            if (!label) {
+              // Native labels may not have the attribute until first
+              // sync; fall back to the input inside the clicked label.
+              var anyLabel = target.closest ? target.closest('label') : null;
+              var anyInput = anyLabel ? anyLabel.querySelector('input[name="cr-alerts"]') : null;
+              if (anyInput) label = anyLabel;
+              if (label && anyInput) label.setAttribute('data-pb-alert-mode', anyInput.value);
+            }
+            if (label) {
+              var picked = label.getAttribute('data-pb-alert-mode');
+              if (picked) {
+                e.preventDefault();
+                e.stopPropagation();
+                pbAlertSetMode(modal, picked);
               }
-            } catch (_) {}
+            }
+          }, true);
+          modal.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') pbAlertRestoreInitial(modal);
           }, true);
         }
 
-        listParent.insertBefore(phoneOption, offLabel);
-        listParent.insertBefore(allOption, offLabel);
-        syncModalVisual(modal);
-      } else if (phoneOption) {
-        syncModalVisual(modal);
+        // (Re)initialise on new modal element, creator change, or
+        // hidden -> visible reopen, so reopening shows saved state.
+        var creatorNow = extractModalCreator(modal);
+        var visible = true;
+        try {
+          var cs = window.getComputedStyle ? window.getComputedStyle(modal) : null;
+          visible = !cs || (cs.display !== 'none' && cs.visibility !== 'hidden');
+        } catch (_) {}
+        var reopened = visible && !pbAlertModalWasVisible && pbAlertLastModal === modal;
+        if (pbAlertLastModal !== modal || modal.__pbCreatorName !== creatorNow || reopened || !modal.__pbAlertMode) {
+          pbAlertInitModal(modal);
+        } else {
+          syncModalVisual(modal);
+        }
+        pbAlertLastModal = modal;
+        pbAlertModalWasVisible = visible;
       }
     }
 
@@ -971,26 +1188,6 @@
     }
   }
 
-  function syncModalVisual(modal) {
-    var phoneOption = modal.querySelector('#__pb_modal_phone_option');
-    var allOption = modal.querySelector('#__pb_modal_all_option');
-    var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
-    var siteLabel = modal.querySelector('input[name="cr-alerts"][value="site"]')?.closest('label');
-    var bothLabel = modal.querySelector('input[name="cr-alerts"][value="both"]')?.closest('label');
-    if (!phoneOption) return;
-
-    var isOff = !!(offInput && offInput.checked);
-    if (isOff) modal.__pbCustomMode = 'native';
-    var mode = modal.__pbCustomMode || 'native';
-
-    phoneOption.classList.toggle('pb-radio-selected', mode === 'phone_only');
-    if (allOption) allOption.classList.toggle('pb-radio-selected', mode === 'all');
-
-    // Visually un-highlight the underlying native radio when custom exclusive mode is active
-    if (siteLabel) siteLabel.classList.toggle('pb-suppress-native-radio', mode === 'phone_only');
-    if (bothLabel) bothLabel.classList.toggle('pb-suppress-native-radio', mode === 'all');
-  }
-
   function injectNavButtons() {
     // 1. Profile / Dashboard buttons: add SVG icons + move orange Creator Hub button to LAST + remove bleeding glow!
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
@@ -1000,24 +1197,38 @@
       var cls = (hubPos && hubPos.className) ? hubPos.className : 'ghost';
       var creatorHubBtn = hubParent.querySelector('a[href="/creator-hub"], button[data-testid*="creator"]');
 
-      if (!hubParent.querySelector('#__pb_nav_allrounds_hub')) {
-        var btn = document.createElement('button');
-        btn.id = '__pb_nav_allrounds_hub';
-        btn.type = 'button';
-        btn.className = cls;
-        btn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds</span>';
-        btn.addEventListener('click', function (e) { e.preventDefault(); openAllRoundsViaSpa(); });
-        hubParent.appendChild(btn);
+      var allBtn = hubParent.querySelector('#__pb_nav_allrounds_hub');
+      if (!allBtn) {
+        allBtn = document.createElement('button');
+        allBtn.id = '__pb_nav_allrounds_hub';
+        allBtn.type = 'button';
+        allBtn.className = cls;
+        allBtn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds</span>';
+        allBtn.addEventListener('click', function (e) { e.preventDefault(); openAllRoundsViaSpa(); });
       }
-      if (!hubParent.querySelector('#__pb_nav_results_hub')) {
-        var rBtn = document.createElement('button');
-        rBtn.id = '__pb_nav_results_hub';
-        rBtn.type = 'button';
-        rBtn.className = cls;
-        rBtn.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round</span>';
-        rBtn.addEventListener('click', function (e) { e.preventDefault(); openResultsRound(); });
-        hubParent.appendChild(rBtn);
+      var resBtn = hubParent.querySelector('#__pb_nav_results_hub');
+      if (!resBtn) {
+        resBtn = document.createElement('button');
+        resBtn.id = '__pb_nav_results_hub';
+        resBtn.type = 'button';
+        resBtn.className = cls;
+        resBtn.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round</span>';
+        resBtn.addEventListener('click', function (e) { e.preventDefault(); openResultsRound(); });
       }
+      // Order (v1.0.25): [Rounds statement | All Rounds] /
+      // [My positions | Results Round] / [Creator Hub].
+      // Swap All Rounds with My positions only; nothing else moves.
+      function placeAfter(el, ref) {
+        if (ref && ref.parentElement === hubParent) {
+          if (ref.nextElementSibling !== el) {
+            hubParent.insertBefore(el, ref.nextElementSibling);
+          }
+        } else if (el.parentElement !== hubParent) {
+          hubParent.appendChild(el);
+        }
+      }
+      placeAfter(allBtn, hubStmt);
+      placeAfter(resBtn, hubPos);
       // Move orange Creator Hub button to the VERY END and remove outer bleeding glow
       if (creatorHubBtn) {
         creatorHubBtn.classList.add('pb-hub-clean-orange');
@@ -1106,13 +1317,41 @@
     }
   }
 
+  var lastSeenPath = '';
+  var pbObserver = null;
+  var tickScheduled = false;
+
+  function isRelevantPage() {
+    try {
+      var path = window.location.pathname || '';
+      return path === '/positions' || path === '/profile' ||
+        !!document.querySelector('[data-testid="page-statement"], [data-testid="page-positions"], [data-testid="link-hub-statement"]') ||
+        !!(resultsOverlay && resultsOverlay.style.display !== 'none');
+    } catch (_) { return false; }
+  }
+
   function tick() {
+    // Pause the observer while we mutate the DOM ourselves, so our own
+    // button/badge insertions do not retrigger tick in a loop.
+    if (pbObserver) { try { pbObserver.disconnect(); } catch (_) {} }
     try {
       ensureCss();
       checkQueryFlag();
       captureAvailableAvsFromDom();
       injectNavButtons();
       injectNotificationControls();
+
+      // Fresh P/L first-by-first (v1.0.25): force a fresh statement
+      // fetch the moment a relevant page is entered (SPA navigation
+      // included), then keep refreshing on the short cache TTL while
+      // it stays visible, so a newly closed round shows promptly.
+      var pathNow = '';
+      try { pathNow = window.location.pathname || ''; } catch (_) {}
+      var enteredPage = pathNow !== lastSeenPath;
+      lastSeenPath = pathNow;
+      if (isRelevantPage()) {
+        fetchStatementIfNeeded(enteredPage);
+      }
 
       var page = document.querySelector('[data-testid="page-positions"]');
       if (!page) return;
@@ -1127,36 +1366,42 @@
         // Restore any hidden withdrawn cards & closed count when returning to normal My Positions
         var hiddenWd = page.querySelectorAll('.pb-ar-hide-wd');
         for (var hw = 0; hw < hiddenWd.length; hw++) hiddenWd[hw].classList.remove('pb-ar-hide-wd');
-        var cw = page.querySelector('.pb-ar-closed-wrap');
-        if (cw) {
-          cw.classList.remove('pb-ar-closed-wrap');
-          var cn = cw.querySelector('.pb-ar-closed-num');
-          if (cn) cn.remove();
-        }
+        var clones = page.querySelectorAll('.pb-ar-closed-num');
+        for (var cn2 = 0; cn2 < clones.length; cn2++) clones[cn2].remove();
+        var origs = page.querySelectorAll('.pb-ar-closed-orig');
+        for (var og = 0; og < origs.length; og++) origs[og].classList.remove('pb-ar-closed-orig');
         return;
       }
 
       kpis[0].classList.add('pb-ar-swap-avs');
       kpis[1].classList.add('pb-ar-swap-avs');
 
-      fetchStatementIfNeeded(false);
-
       var accPrefix = detectSelectedAccountPrefix();
       var stats = statementCache ? computeStats(statementCache, accPrefix) : null;
 
-      // Hide withdrawn/cancelled cards from the Closed list in All Rounds & sync the Closed tab count
+      // Hide withdrawn/cancelled cards from the Closed list in All Rounds & sync the Closed tab count.
+      // v1.0.25 root-cause fix for "8077": the original badge holds its
+      // count as a bare TEXT NODE (e.g. "80"). CSS cannot hide a text
+      // node, so appending our filtered count ("77") inside the same
+      // badge rendered both numbers together as 8077. Instead hide the
+      // original badge element entirely and insert a clone sibling with
+      // the single filtered count (excluding withdrawn/cancelled).
       var closedCount = stats ? (stats.won + stats.lost + stats.even) : null;
       var segBtns = page.querySelectorAll('.seg button');
       for (var sb = 0; sb < segBtns.length; sb++) {
         if (/closed/i.test(segBtns[sb].textContent || '') && closedCount !== null) {
-          var badge = segBtns[sb].querySelector('span, b, em');
+          var badgeCands = segBtns[sb].querySelectorAll('span, b, em');
+          var badge = null;
+          for (var bc = 0; bc < badgeCands.length; bc++) {
+            if (!badgeCands[bc].classList.contains('pb-ar-closed-num')) { badge = badgeCands[bc]; break; }
+          }
           if (badge) {
-            if (!badge.classList.contains('pb-ar-closed-wrap')) badge.classList.add('pb-ar-closed-wrap');
-            var numEl = badge.querySelector('.pb-ar-closed-num');
+            if (!badge.classList.contains('pb-ar-closed-orig')) badge.classList.add('pb-ar-closed-orig');
+            var numEl = segBtns[sb].querySelector('.pb-ar-closed-num');
             if (!numEl) {
-              numEl = document.createElement('span');
-              numEl.className = 'pb-ar-closed-num';
-              badge.appendChild(numEl);
+              numEl = document.createElement(badge.tagName.toLowerCase());
+              numEl.className = (badge.className || '').replace(/\bpb-ar-closed-orig\b/g, '').trim() + ' pb-ar-closed-num';
+              badge.parentElement.insertBefore(numEl, badge.nextSibling);
             }
             var cStr = String(closedCount);
             if (numEl.textContent !== cStr) numEl.textContent = cStr;
@@ -1204,10 +1449,54 @@
         setCardPatch(kpis[2], 'REALISED · ALL TIME', '—', '', msg);
         setCardPatch(kpis[3], 'ROUNDS', '—', '', msg);
       }
+    } catch (_) {
+    } finally {
+      startObserver();
+    }
+  }
+
+  function scheduleTick() {
+    if (tickScheduled) return;
+    tickScheduled = true;
+    var run = function () { tickScheduled = false; tick(); };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(run);
+    else setTimeout(run, 0);
+  }
+
+  // Instant button injection (v1.0.25): watch the DOM and insert the
+  // All Rounds / Results Round buttons the moment the profile button
+  // container appears, instead of waiting for the 900ms poll. The poll
+  // stays only as a light fallback.
+  function startObserver() {
+    try {
+      if (!window.MutationObserver) return;
+      if (!pbObserver) {
+        pbObserver = new MutationObserver(function () { scheduleTick(); });
+      }
+      var root = document.body || document.documentElement;
+      if (root) pbObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     } catch (_) {}
   }
 
-  window.addEventListener('popstate', tick);
+  // SPA navigation hooks: entering a page forces a fresh fetch + tick.
+  try {
+    ['pushState', 'replaceState'].forEach(function (m) {
+      var orig = window.history[m];
+      if (orig && !orig.__pbWrapped) {
+        var wrapped = function () {
+          var r = orig.apply(this, arguments);
+          scheduleTick();
+          return r;
+        };
+        wrapped.__pbWrapped = true;
+        window.history[m] = wrapped;
+      }
+    });
+  } catch (_) {}
+
+  window.addEventListener('popstate', function () { scheduleTick(); });
+  document.addEventListener('DOMContentLoaded', function () { scheduleTick(); });
   tick();
+  startObserver();
   setInterval(tick, 900);
 })();

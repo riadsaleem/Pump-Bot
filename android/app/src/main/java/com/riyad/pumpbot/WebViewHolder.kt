@@ -616,6 +616,20 @@ object WebViewHolder {
             override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
                 loaded = false
                 errored = false
+                // v1.0.25: inject all_rounds.js as early as possible so
+                // its MutationObserver is armed before the profile
+                // buttons render; the added buttons then appear together
+                // with the page buttons instead of lagging behind.
+                // Idempotent: the script guards against double-running
+                // in the same document, and onPageFinished re-injects
+                // if this early injection was lost.
+                val ctx = appContextRef
+                if (ctx != null && isAvsHost(url)) {
+                    val arJs = loadAllRoundsJs(ctx)
+                    if (arJs.isNotEmpty()) {
+                        v.evaluateJavascript(arJs, null)
+                    }
+                }
             }
 
             override fun onPageFinished(v: WebView, url: String) {

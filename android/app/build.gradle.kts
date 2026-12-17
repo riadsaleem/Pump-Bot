@@ -16,8 +16,8 @@ android {
         applicationId = "com.riyad.pumpbot"
         minSdk = 24
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.0.24"
+        versionCode = 27
+        versionName = "1.0.26"
     }
 
     signingConfigs {

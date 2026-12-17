@@ -38,3 +38,39 @@ cd android
 1. ارفع `versionCode` و`versionName` في `android/app/build.gradle.kts` (مثلاً `versionCode = 2`, `versionName = "1.0.1"`).
 2. ابنِ الـ APK الموقّع بنفس المفتاح `pumpbot.keystore`.
 3. أنشئ Release جديداً في `https://github.com/riadsaleem/Pump-Bot/releases` بوسم مثل `v1.0.1` واكتب في الوصف `versionCode: 2` ثم أرفق ملف `.apk`.
+
+## v1.0.25 (local build, not yet published)
+
+- Rounds count shows ONE number excluding withdrawn/cancelled trades
+  (exited before start). Root cause of the old "8077" display: the
+  Closed badge held its original count as a bare text node, which CSS
+  cannot hide, so the filtered count appended inside the same badge
+  rendered both numbers together. Now the original badge is hidden and
+  a clone sibling shows the single filtered count.
+- All Rounds / Results Round dashboard buttons inject instantly:
+  all_rounds.js is injected onPageStarted as well as onPageFinished,
+  and a MutationObserver inserts the buttons the moment the profile
+  button container appears (900ms poll kept only as fallback).
+- Dashboard order swapped only: [Rounds statement | All Rounds] /
+  [My positions | Results Round] / [Creator Hub].
+- Profit/loss freshness: statement cache TTL cut from 15s to 4s while
+  relevant pages are visible, a fresh fetch is forced on entering
+  Dashboard/My Positions/Rounds Statement/All Rounds/Results (SPA
+  navigation included), and Results refresh runs every 5s, so a newly
+  closed round is reflected promptly without a page reload.
+
+## v1.0.26 (local build, not yet published)
+
+- Creator Alerts is now ONE integral radio group of 6 options
+  (On the site | On Telegram | Both | On Phone (Pump Bot app) |
+  All channels | Off) with exactly one selected at all times.
+  Phone/All are real `input[type=radio][name=cr-alerts]` options in
+  the same list with the same label structure as the native options,
+  replacing the old checkbox + native-click + CSS dot-suppression
+  hack that showed two orange dots at once.
+- Save mapping (committed only on Save; Cancel/X/backdrop commits
+  nothing): site/telegram/both -> native as-is, phone off;
+  phone -> native off, phone on (true phone-only, no site banner);
+  all -> native both, phone on; off -> native off, phone off.
+  Legacy phone-only state (native site + phone on + phoneOnly flag)
+  migrates to the single Phone selection on open.
