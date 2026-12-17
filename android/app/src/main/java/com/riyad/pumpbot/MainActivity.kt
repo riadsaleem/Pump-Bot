@@ -303,6 +303,9 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
             displayPanel.visibility = View.GONE
             return
         }
+        if (WebViewHolder.closeAllRoundsIfOpen()) {
+            return
+        }
         if (WebViewHolder.canGoBack()) {
             WebViewHolder.goBack()
         } else {
