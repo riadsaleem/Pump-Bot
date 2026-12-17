@@ -263,6 +263,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
                 activatePhoneNotifications(showToast = true)
             } else {
                 AppPrefs.setPhoneNotificationsEnabled(this, false)
+                NotificationPollJobService.cancel(this)
                 Toast.makeText(this, "يرجى السماح بإذن الإشعارات لتفعيل إشعارات الهاتف.", Toast.LENGTH_LONG).show()
             }
         }

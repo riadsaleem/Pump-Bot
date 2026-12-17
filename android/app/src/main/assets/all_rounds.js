@@ -775,6 +775,8 @@
 
   var walletApiFetching = false;
   var lastWalletApiAt = 0;
+  var rawFreeAvsByAccount = Object.create(null);
+  var activeWalletCount = 0;
 
   function computeFundingByAccount() {
     var map = Object.create(null);
@@ -786,6 +788,34 @@
       }
     }
     return map;
+  }
+
+  function recomputeBalancesFromRawFree() {
+    var addrs = Object.keys(rawFreeAvsByAccount);
+    if (!addrs.length) return;
+    var fundingMap = computeFundingByAccount();
+    var sumAvail = 0;
+    var changed = false;
+    for (var i = 0; i < addrs.length; i++) {
+      var addr = addrs[i];
+      var freeAvs = rawFreeAvsByAccount[addr];
+      if (!isFinite(freeAvs)) continue;
+      var avail = Math.max(0, freeAvs - (fundingMap[addr] || 0));
+      if (accountBalances[addr] == null || Math.abs(accountBalances[addr] - avail) > 0.005) {
+        accountBalances[addr] = avail;
+        changed = true;
+      }
+      sumAvail += avail;
+    }
+    if (activeWalletCount > 0 && addrs.length >= activeWalletCount) {
+      if (availableAvsCache === null || Math.abs(availableAvsCache - sumAvail) > 0.005) changed = true;
+      availableAvsCache = sumAvail;
+      availableAvsAt = Date.now();
+    }
+    if (changed) {
+      accountBalancesAt = Date.now();
+      persistBalances();
+    }
   }
 
   /**
@@ -841,6 +871,7 @@
             .catch(function () { return null; });
         })).then(function (results) {
           walletApiFetching = false;
+          activeWalletCount = active.length;
           var fundingMap = computeFundingByAccount();
           var sumAvail = 0;
           var okCount = 0;
@@ -849,6 +880,7 @@
           for (var j = 0; j < results.length; j++) {
             var item = results[j];
             if (!item) continue;
+            rawFreeAvsByAccount[item.address] = item.freeAvs;
             var funding = fundingMap[item.address] || 0;
             var avail = Math.max(0, item.freeAvs - funding);
             if (accountBalances[item.address] == null || Math.abs(accountBalances[item.address] - avail) > 0.005) {
@@ -1017,6 +1049,7 @@
         });
         lastError = null;
         lastFetchAt = Date.now();
+        recomputeBalancesFromRawFree();
         tick();
         if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
       })
@@ -1252,8 +1285,7 @@
       ? (accounts.length + ' smart accounts')
       : shortAddr(resultsAccount);
 
-    var accMenuHtml = '';
-    if (resultsAccDropdownOpen) {
+    function buildAccItemsHtml() {
       var q = resultsAccSearch.trim().toLowerCase();
       var itemRows = [];
       itemRows.push(
@@ -1282,10 +1314,15 @@
           '</button>'
         );
       }
+      return itemRows.join('');
+    }
+
+    var accMenuHtml = '';
+    if (resultsAccDropdownOpen) {
       accMenuHtml =
         '<div class="pbrr-acc-menu">' +
           '<input id="__pb_rr_acc_search" type="text" class="pbrr-acc-search" placeholder="Search name or address" value="' + escHtml(resultsAccSearch) + '" />' +
-          itemRows.join('') +
+          '<div id="__pb_rr_acc_items">' + buildAccItemsHtml() + '</div>' +
         '</div>';
     }
 
@@ -1411,28 +1448,34 @@
       });
     }
 
+    function bindAccItemClicks() {
+      var accItems = resultsOverlay.querySelectorAll('[data-rr-acc]');
+      for (var m = 0; m < accItems.length; m++) {
+        accItems[m].addEventListener('click', function () {
+          resultsAccount = this.getAttribute('data-rr-acc') || 'all';
+          resultsAccDropdownOpen = false;
+          resultsAccSearch = '';
+          renderResultsRound();
+          // Refetch balances on account switch (v1.0.27) so a single
+          // account's Start/End + balance box fill in as soon as data lands.
+          fetchAvailableAvsFromApi(true);
+        });
+      }
+    }
+
     var accSearchEl = resultsOverlay.querySelector('#__pb_rr_acc_search');
     if (accSearchEl) {
-      accSearchEl.focus();
-      accSearchEl.setSelectionRange(accSearchEl.value.length, accSearchEl.value.length);
       accSearchEl.addEventListener('input', function (e) {
         resultsAccSearch = e.target.value || '';
-        renderResultsRound();
+        var listBox = resultsOverlay.querySelector('#__pb_rr_acc_items');
+        if (listBox) {
+          listBox.innerHTML = buildAccItemsHtml();
+          bindAccItemClicks();
+        }
       });
     }
 
-    var accItems = resultsOverlay.querySelectorAll('[data-rr-acc]');
-    for (var m = 0; m < accItems.length; m++) {
-      accItems[m].addEventListener('click', function () {
-        resultsAccount = this.getAttribute('data-rr-acc') || 'all';
-        resultsAccDropdownOpen = false;
-        resultsAccSearch = '';
-        renderResultsRound();
-        // Refetch balances on account switch (v1.0.27) so a single
-        // account's Start/End + balance box fill in as soon as data lands.
-        fetchAvailableAvsFromApi(true);
-      });
-    }
+    bindAccItemClicks();
 
     var pBtns = resultsOverlay.querySelectorAll('[data-rr-p]');
     for (var p = 0; p < pBtns.length; p++) {
@@ -1453,7 +1496,7 @@
       setupResultsPullToRefresh(resultsOverlay);
     }
     var nav = document.querySelector('header.navbar');
-    resultsOverlay.style.top = (nav ? Math.round(nav.getBoundingClientRect().height) : 56) + 'px';
+    resultsOverlay.style.top = (nav ? Math.round(nav.offsetHeight || nav.getBoundingClientRect().height) : 56) + 'px';
     resultsOverlay.style.display = 'block';
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.onAllRoundsVisibility) {
@@ -1620,7 +1663,7 @@
 
   function pbAlertSaveMapping(mode) {
     switch (mode) {
-      case 'phone': return { native: 'off', phone: true, phoneOnly: true };
+      case 'phone': return { native: 'site', phone: true, phoneOnly: true };
       case 'all': return { native: 'both', phone: true, phoneOnly: false };
       case 'telegram': return { native: 'telegram', phone: false, phoneOnly: false };
       case 'both': return { native: 'both', phone: false, phoneOnly: false };
@@ -2188,6 +2231,9 @@
       for (var ci = 0; ci < allCards.length; ci++) {
         var cardEl = allCards[ci];
         if (cardEl.classList.contains('kpi')) continue;
+        var clsStr = String(cardEl.className || '');
+        if (/\b(list|wrap|grid|section|container|page)\b|positions/i.test(clsStr)) continue;
+        if (cardEl.querySelector('article, [class*="card"]')) continue;
         var headBadge = cardEl.querySelector('[class*="st"], [class*="badge"], [class*="pill"], [class*="tag"]');
         if (headBadge) {
           var bTxt = (headBadge.textContent || '').trim().toLowerCase();

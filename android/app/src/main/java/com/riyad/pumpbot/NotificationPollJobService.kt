@@ -1,5 +1,6 @@
 package com.riyad.pumpbot
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +12,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.webkit.CookieManager
@@ -35,8 +37,19 @@ class NotificationPollJobService : JobService() {
         private const val NOTIFY_URL = "https://bots.avsdex.com/avs/v2/bots/creator-notify"
         const val EXTRA_TARGET_URL = "pumpbot_target_url"
 
+        private fun toMs(ts: Long): Long {
+            if (ts <= 0L) return 0L
+            return if (ts > 1_000_000_000_000L) ts else ts * 1000L
+        }
+
         fun schedule(context: Context) {
             val appCtx = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                appCtx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                cancel(appCtx)
+                return
+            }
             ensureChannel(appCtx)
             val js = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
             val info = JobInfo.Builder(
@@ -119,7 +132,7 @@ class NotificationPollJobService : JobService() {
                 for (i in 0 until alerts.length()) {
                     val a = alerts.optJSONObject(i) ?: continue
                     val roundId = a.optString("round", "").trim()
-                    val createdAt = a.optLong("createdAt", 0L)
+                    val createdAt = toMs(a.optLong("createdAt", 0L))
                     val read = a.optBoolean("read", false)
                     if (createdAt > maxCreatedAt) maxCreatedAt = createdAt
                     if (roundId.isEmpty()) continue
@@ -217,7 +230,7 @@ class NotificationPollJobService : JobService() {
             val notif = builder
                 .setContentTitle(title)
                 .setContentText(text)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_pumpbot)
                 .apply {
                     if (largeIcon != null) setLargeIcon(largeIcon)
                     setColor(0xFFF97316.toInt())

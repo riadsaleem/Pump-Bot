@@ -111,11 +111,23 @@ object WebViewHolder {
         }
     }
 
+    private fun isAuthPath(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return try {
+            val path = (Uri.parse(url).path ?: "").lowercase()
+            path.startsWith("/login") || path.startsWith("/signup") ||
+                path.startsWith("/forgot") || path.startsWith("/verify") ||
+                path.startsWith("/reset-password")
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     private class PumpBotBridge {
         @JavascriptInterface
         fun onUrlChanged(url: String) {
             val ctx = appContextRef ?: return
-            if (isAvsHost(url)) {
+            if (isAvsHost(url) && !isAuthPath(url)) {
                 AppPrefs.setLastUrl(ctx, url)
             }
         }
@@ -247,13 +259,13 @@ object WebViewHolder {
         if (isDesktop) {
             val scale = computeDesktopScale(ctx, clamped)
             view.evaluateJavascript(
-                "(function(){try{var m=document.querySelector('meta[name=\"viewport\"]');if(!m){m=document.createElement('meta');m.name='viewport';if(document.head)document.head.appendChild(m);}var want='width=1280, initial-scale=$scale, minimum-scale=$scale, maximum-scale=3.0';if(m.getAttribute('content')!==want)m.setAttribute('content',want);if(document.documentElement)document.documentElement.style.zoom='100%';}catch(_){}})();",
+                "(function(){try{window.__pumpBotPageZoom=100;var m=document.querySelector('meta[name=\"viewport\"]');if(!m){m=document.createElement('meta');m.name='viewport';if(document.head)document.head.appendChild(m);}var want='width=1280, initial-scale=$scale, minimum-scale=$scale, maximum-scale=3.0';if(m.getAttribute('content')!==want)m.setAttribute('content',want);if(document.documentElement)document.documentElement.style.zoom='100%';}catch(_){}})();",
                 null,
             )
             return
         }
         view.evaluateJavascript(
-            "(function(){try{var s=document.getElementById('pumpbot-nav-fix');if(!s){s=document.createElement('style');s.id='pumpbot-nav-fix';s.textContent='.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';if(document.head){document.head.appendChild(s);}}if(document.documentElement){document.documentElement.style.zoom='${clamped}%';}}catch(_){}})();",
+            "(function(){try{window.__pumpBotPageZoom=${clamped};var s=document.getElementById('pumpbot-nav-fix');if(!s){s=document.createElement('style');s.id='pumpbot-nav-fix';s.textContent='.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';if(document.head){document.head.appendChild(s);}}if(document.documentElement){document.documentElement.style.zoom='${clamped}%';}}catch(_){}})();",
             null,
         )
     }
@@ -416,7 +428,8 @@ object WebViewHolder {
                   navFix.textContent = '.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';
                   if (document.head) document.head.appendChild(navFix);
                 }
-                document.documentElement.style.zoom = '${effectiveCssZoom}%';
+                window.__pumpBotPageZoom = ${effectiveCssZoom};
+                document.documentElement.style.zoom = window.__pumpBotPageZoom + '%';
                 if ($desktopFlag) {
                   var vp = document.querySelector('meta[name="viewport"]');
                   if (!vp) {
@@ -590,7 +603,8 @@ object WebViewHolder {
 
               window.__pumpBotTryActions = function() {
                 try {
-                  document.documentElement.style.zoom = '${effectiveCssZoom}%';
+                  var z = (typeof window.__pumpBotPageZoom === 'number') ? window.__pumpBotPageZoom : ${effectiveCssZoom};
+                  document.documentElement.style.zoom = z + '%';
                   if (!tryBypassExplorer()) {
                     tryRestoreTab();
                   }
@@ -670,7 +684,9 @@ object WebViewHolder {
                 loaded = !errored
                 val ctx = appContextRef
                 if (ctx != null && isAvsHost(url)) {
-                    AppPrefs.setLastUrl(ctx, url)
+                    if (!isAuthPath(url)) {
+                        AppPrefs.setLastUrl(ctx, url)
+                    }
                     val pageZoom = AppPrefs.getPageZoom(ctx)
                     val isDesktop = AppPrefs.isDesktopMode(ctx)
                     val savedTab = AppPrefs.getLastTab(ctx)
