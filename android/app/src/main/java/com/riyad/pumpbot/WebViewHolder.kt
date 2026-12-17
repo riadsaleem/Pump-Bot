@@ -242,10 +242,28 @@ object WebViewHolder {
     fun applyPageZoom(percent: Int) {
         val clamped = percent.coerceIn(50, 150)
         val view = webView ?: return
+        val ctx = appContextRef ?: return
+        val isDesktop = AppPrefs.isDesktopMode(ctx)
+        if (isDesktop) {
+            val scale = computeDesktopScale(ctx, clamped)
+            view.evaluateJavascript(
+                "(function(){try{var m=document.querySelector('meta[name=\"viewport\"]');if(!m){m=document.createElement('meta');m.name='viewport';if(document.head)document.head.appendChild(m);}var want='width=1280, initial-scale=$scale, minimum-scale=$scale, maximum-scale=3.0';if(m.getAttribute('content')!==want)m.setAttribute('content',want);if(document.documentElement)document.documentElement.style.zoom='100%';}catch(_){}})();",
+                null,
+            )
+            return
+        }
         view.evaluateJavascript(
             "(function(){try{var s=document.getElementById('pumpbot-nav-fix');if(!s){s=document.createElement('style');s.id='pumpbot-nav-fix';s.textContent='.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';if(document.head){document.head.appendChild(s);}}if(document.documentElement){document.documentElement.style.zoom='${clamped}%';}}catch(_){}})();",
             null,
         )
+    }
+
+    private fun computeDesktopScale(context: Context, pageZoomPct: Int): String {
+        val dm = context.resources.displayMetrics
+        val widthDp = if (dm.density > 0f) dm.widthPixels / dm.density else 360f
+        val baseFit = (widthDp / 1280f).coerceIn(0.22f, 1.0f)
+        val adjusted = (baseFit * (pageZoomPct / 100f)).coerceIn(0.20f, 1.5f)
+        return String.format(java.util.Locale.US, "%.4f", adjusted)
     }
 
     fun applyDesktopMode(enabled: Boolean, reload: Boolean = true) {
@@ -386,6 +404,8 @@ object WebViewHolder {
         val quotedTab = JSONObject.quote(targetTab)
         val restoreFlag = if (shouldRestoreTab) "true" else "false"
         val desktopFlag = if (desktopMode) "true" else "false"
+        val desktopScale = appContextRef?.let { computeDesktopScale(it, pageZoom) } ?: "0.3000"
+        val effectiveCssZoom = if (desktopMode) 100 else pageZoom
         return """
             (function() {
               try {
@@ -396,7 +416,7 @@ object WebViewHolder {
                   navFix.textContent = '.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';
                   if (document.head) document.head.appendChild(navFix);
                 }
-                document.documentElement.style.zoom = '${pageZoom}%';
+                document.documentElement.style.zoom = '${effectiveCssZoom}%';
                 if ($desktopFlag) {
                   var vp = document.querySelector('meta[name="viewport"]');
                   if (!vp) {
@@ -404,7 +424,8 @@ object WebViewHolder {
                     vp.name = 'viewport';
                     document.head && document.head.appendChild(vp);
                   }
-                  if (vp) vp.setAttribute('content', 'width=1280, initial-scale=0.5, user-scalable=yes');
+                  var want = 'width=1280, initial-scale=$desktopScale, minimum-scale=$desktopScale, maximum-scale=3.0';
+                  if (vp && vp.getAttribute('content') !== want) vp.setAttribute('content', want);
                 }
               } catch (_) {}
 
@@ -535,7 +556,7 @@ object WebViewHolder {
 
               window.__pumpBotTryActions = function() {
                 try {
-                  document.documentElement.style.zoom = '${pageZoom}%';
+                  document.documentElement.style.zoom = '${effectiveCssZoom}%';
                   if (!tryBypassExplorer()) {
                     tryRestoreTab();
                   }

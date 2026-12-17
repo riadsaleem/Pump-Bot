@@ -64,6 +64,8 @@
       '.pb-bell-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,0.08); background: rgba(249,115,22,0.06); direction: rtl; font-size: 12.5px; color: #e2e8f0; }' +
       '.pb-radio-selected { border-color: #f97316 !important; background: rgba(249,115,22,0.09) !important; }' +
       '.pb-radio-selected .cr-radio { border-color: #f97316 !important; box-shadow: inset 0 0 0 4px #f97316 !important; }' +
+      '.pb-suppress-native-radio { border-color: rgba(255,255,255,0.09) !important; background: rgba(255,255,255,0.02) !important; }' +
+      '.pb-suppress-native-radio .cr-radio { border-color: rgba(255,255,255,0.28) !important; box-shadow: none !important; background: transparent !important; }' +
       /* Clean up Profile Creator Hub orange button outer bleed glow */
       '.pb-hub-clean-orange { box-shadow: none !important; filter: none !important; }' +
       /* Results Round: native site canvas, English typography, exact smart account dropdown */
@@ -805,9 +807,43 @@
     setTimeout(injectNotificationControls, 150);
   }
 
+  function getPhoneOnlySet() {
+    try {
+      var arr = JSON.parse(localStorage.getItem('__pb_phone_only_creators') || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
+  }
+
+  function setCreatorPhoneOnly(creator, phoneOnly) {
+    if (!creator) return;
+    try {
+      var list = getPhoneOnlySet().filter(function (x) { return x !== creator; });
+      if (phoneOnly) list.push(creator);
+      localStorage.setItem('__pb_phone_only_creators', JSON.stringify(list));
+    } catch (_) {}
+  }
+
   function injectNotificationControls() {
     var globalEnabled = getPhoneNotifState();
 
+    // Suppress in-site top toast for creators set to "On Phone ONLY"
+    try {
+      var phoneOnlyList = getPhoneOnlySet();
+      if (phoneOnlyList.length > 0) {
+        var toasts = document.querySelectorAll('.alert-toasts > *');
+        for (var ti = 0; ti < toasts.length; ti++) {
+          var tTxt = (toasts[ti].textContent || '').toLowerCase();
+          for (var pi = 0; pi < phoneOnlyList.length; pi++) {
+            if (tTxt.indexOf('@' + phoneOnlyList[pi]) !== -1) {
+              toasts[ti].style.display = 'none';
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 1. Inside Creator Alerts modal (.cr-portal): 6 clean mutually-exclusive options!
+    //    On the site | On Telegram | Both | On Phone (Pump Bot app) | All channels | Off
     var modal = document.querySelector('.cr-portal');
     if (modal) {
       var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
@@ -815,58 +851,91 @@
       var tgInput = modal.querySelector('input[name="cr-alerts"][value="telegram"]');
       var bothInput = modal.querySelector('input[name="cr-alerts"][value="both"]');
       var offLabel = offInput ? offInput.closest('label') : null;
+      var siteLabel = siteInput ? siteInput.closest('label') : null;
+      var tgLabel = tgInput ? tgInput.closest('label') : null;
+      var bothLabel = bothInput ? bothInput.closest('label') : null;
       var listParent = offLabel ? offLabel.parentElement : null;
       var saveBtn = modal.querySelector('[data-testid="button-alerts-save"]');
       var phoneOption = modal.querySelector('#__pb_modal_phone_option');
 
       if (!phoneOption && listParent && offLabel) {
         var creatorName = extractModalCreator(modal);
-        var initialPhone = !(offInput && offInput.checked) && getCreatorPhoneState(creatorName);
+        var hasPhone = !(offInput && offInput.checked) && getCreatorPhoneState(creatorName);
+        var isPhoneOnlySaved = getPhoneOnlySet().indexOf(creatorName) !== -1;
         modal.__pbCreatorName = creatorName;
-        modal.__pbDraftPhone = initialPhone;
+        // mode: 'native' | 'phone_only' | 'all'
+        modal.__pbCustomMode = hasPhone
+          ? (isPhoneOnlySaved ? 'phone_only' : (bothInput && bothInput.checked ? 'all' : 'phone_only'))
+          : 'native';
 
+        var baseCls = offLabel.className.replace(/\bon\b|\bchecked\b|\bactive\b/g, '').trim();
+
+        // Option A: On Phone ONLY
         phoneOption = document.createElement('label');
         phoneOption.id = '__pb_modal_phone_option';
-        phoneOption.className = offLabel.className.replace(/\bon\b|\bchecked\b|\bactive\b/g, '').trim();
+        phoneOption.className = baseCls;
         phoneOption.innerHTML =
           '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
           '<span class="cr-radio" aria-hidden="true"></span>' +
-          '<span><b>On Phone (Pump Bot app)</b><small>Can be combined with Site or Both. Selecting Off disables all alerts including Phone.</small></span>';
+          '<span><b>On Phone (Pump Bot app)</b><small>Phone notification only — no Telegram and no site banner.</small></span>';
 
         phoneOption.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          modal.__pbDraftPhone = !modal.__pbDraftPhone;
-          if (modal.__pbDraftPhone) {
-            if (offInput && offInput.checked && siteInput) siteInput.click();
-            else if (tgInput && tgInput.checked && bothInput) bothInput.click();
-          }
-          syncModalVisual(modal);
+          modal.__pbCustomMode = 'phone_only';
+          if (siteInput && !siteInput.checked) siteInput.click();
+          setTimeout(function () { syncModalVisual(modal); }, 20);
         });
 
-        if (offLabel && !offLabel.__pbOffHooked) {
-          offLabel.__pbOffHooked = true;
-          offLabel.addEventListener('click', function () {
-            modal.__pbDraftPhone = false;
-            setTimeout(function () { syncModalVisual(modal); }, 20);
-          });
-        }
+        // Option B: All channels (Site + Telegram + Phone)
+        var allOption = document.createElement('label');
+        allOption.id = '__pb_modal_all_option';
+        allOption.className = baseCls;
+        allOption.innerHTML =
+          '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
+          '<span class="cr-radio" aria-hidden="true"></span>' +
+          '<span><b>All channels</b><small>On the site, on Telegram, and on your Phone.</small></span>';
 
+        allOption.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          modal.__pbCustomMode = 'all';
+          if (bothInput && !bothInput.checked) bothInput.click();
+          setTimeout(function () { syncModalVisual(modal); }, 20);
+        });
+
+        // Clicking any native option (Site / Telegram / Both / Off) cleanly switches back to 'native' (unselects Phone!)
+        [siteLabel, tgLabel, bothLabel, offLabel].forEach(function (lbl) {
+          if (lbl && !lbl.__pbNativeHooked) {
+            lbl.__pbNativeHooked = true;
+            lbl.addEventListener('click', function () {
+              modal.__pbCustomMode = 'native';
+              setTimeout(function () { syncModalVisual(modal); }, 20);
+            });
+          }
+        });
+
+        // Commit ONLY when user presses "Save"
         if (saveBtn && !saveBtn.__pbSaveHooked) {
           saveBtn.__pbSaveHooked = true;
           saveBtn.addEventListener('click', function () {
             try {
               var finalOff = !!(offInput && offInput.checked);
-              var finalPhone = !finalOff && !!modal.__pbDraftPhone;
+              var mode = finalOff ? 'native' : (modal.__pbCustomMode || 'native');
+              var enablePhone = (mode === 'phone_only' || mode === 'all');
               var cname = modal.__pbCreatorName || extractModalCreator(modal);
-              if (cname && window.PumpBotBridge && window.PumpBotBridge.setCreatorPhoneEnabled) {
-                window.PumpBotBridge.setCreatorPhoneEnabled(cname, finalPhone);
+              if (cname) {
+                setCreatorPhoneOnly(cname, mode === 'phone_only');
+                if (window.PumpBotBridge && window.PumpBotBridge.setCreatorPhoneEnabled) {
+                  window.PumpBotBridge.setCreatorPhoneEnabled(cname, enablePhone);
+                }
               }
             } catch (_) {}
           }, true);
         }
 
         listParent.insertBefore(phoneOption, offLabel);
+        listParent.insertBefore(allOption, offLabel);
         syncModalVisual(modal);
       } else if (phoneOption) {
         syncModalVisual(modal);
@@ -904,12 +973,22 @@
 
   function syncModalVisual(modal) {
     var phoneOption = modal.querySelector('#__pb_modal_phone_option');
+    var allOption = modal.querySelector('#__pb_modal_all_option');
     var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
+    var siteLabel = modal.querySelector('input[name="cr-alerts"][value="site"]')?.closest('label');
+    var bothLabel = modal.querySelector('input[name="cr-alerts"][value="both"]')?.closest('label');
     if (!phoneOption) return;
+
     var isOff = !!(offInput && offInput.checked);
-    if (isOff) modal.__pbDraftPhone = false;
-    if (modal.__pbDraftPhone && !isOff) phoneOption.classList.add('pb-radio-selected');
-    else phoneOption.classList.remove('pb-radio-selected');
+    if (isOff) modal.__pbCustomMode = 'native';
+    var mode = modal.__pbCustomMode || 'native';
+
+    phoneOption.classList.toggle('pb-radio-selected', mode === 'phone_only');
+    if (allOption) allOption.classList.toggle('pb-radio-selected', mode === 'all');
+
+    // Visually un-highlight the underlying native radio when custom exclusive mode is active
+    if (siteLabel) siteLabel.classList.toggle('pb-suppress-native-radio', mode === 'phone_only');
+    if (bothLabel) bothLabel.classList.toggle('pb-suppress-native-radio', mode === 'all');
   }
 
   function injectNavButtons() {
