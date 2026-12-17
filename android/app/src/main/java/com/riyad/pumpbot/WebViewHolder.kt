@@ -184,7 +184,7 @@ object WebViewHolder {
         val clamped = percent.coerceIn(50, 150)
         val view = webView ?: return
         view.evaluateJavascript(
-            "(function(){try{document.documentElement.style.zoom='${clamped}%';}catch(_){}})();",
+            "(function(){try{var s=document.getElementById('pumpbot-nav-fix');if(!s){s=document.createElement('style');s.id='pumpbot-nav-fix';s.textContent='.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';if(document.head){document.head.appendChild(s);}}if(document.documentElement){document.documentElement.style.zoom='${clamped}%';}}catch(_){}})();",
             null,
         )
     }
@@ -330,6 +330,13 @@ object WebViewHolder {
         return """
             (function() {
               try {
+                var navFix = document.getElementById('pumpbot-nav-fix');
+                if (!navFix) {
+                  navFix = document.createElement('style');
+                  navFix.id = 'pumpbot-nav-fix';
+                  navFix.textContent = '.pbnav{bottom:10px !important;}.pbnav .pbn-fab{top:auto !important;bottom:0 !important;}';
+                  if (document.head) document.head.appendChild(navFix);
+                }
                 document.documentElement.style.zoom = '${pageZoom}%';
                 if ($desktopFlag) {
                   var vp = document.querySelector('meta[name="viewport"]');

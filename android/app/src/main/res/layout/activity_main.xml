@@ -35,7 +35,7 @@
         android:progressTint="@color/accent"
         android:visibility="gone" />
 
-    <!-- Exact v1.0.13 subtle 3-dots trigger on top-left -->
+    <!-- Exact v1.0.13 3-dots trigger -->
     <TextView
         android:id="@+id/display_menu_button"
         android:layout_width="24dp"
@@ -49,33 +49,32 @@
         android:textSize="24sp"
         android:textStyle="bold"
         android:alpha="0.85"
+        android:layoutDirection="ltr"
         android:contentDescription="@string/display_options" />
 
-    <!-- Exact v1.0.13 sleek dark floating display options panel -->
+    <!-- Exact v1.0.13 centered display options panel (pixel-for-pixel from res/v9.xml) -->
     <LinearLayout
         android:id="@+id/display_panel"
-        android:layout_width="260dp"
+        android:layout_width="252dp"
         android:layout_height="wrap_content"
-        android:layout_gravity="top|left"
-        android:layout_marginStart="12dp"
-        android:layout_marginTop="56dp"
+        android:layout_gravity="center_vertical|end"
+        android:layout_marginEnd="52dp"
         android:background="@drawable/display_panel_bg"
         android:elevation="12dp"
         android:orientation="vertical"
-        android:padding="16dp"
-        android:layoutDirection="rtl"
+        android:padding="14dp"
         android:visibility="gone">
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="10dp"
+            android:gravity="center"
             android:text="@string/display_options"
-            android:textColor="#FFF97316"
-            android:textSize="15sp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="16sp"
             android:textStyle="bold" />
 
-        <!-- Font size row -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -87,7 +86,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
+            android:layout_marginBottom="10dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:layoutDirection="ltr">
@@ -128,7 +127,6 @@
                 android:textSize="18sp" />
         </LinearLayout>
 
-        <!-- Page zoom row -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -181,7 +179,6 @@
                 android:textSize="18sp" />
         </LinearLayout>
 
-        <!-- Desktop mode row -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -189,74 +186,64 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <LinearLayout
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:text="@string/display_desktop_mode"
+                android:textColor="#FFFFFFFF"
+                android:textSize="14sp" />
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/display_desktop_mode"
-                    android:textColor="#FFFFFFFF"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/desktop_mode_state"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/display_desktop_off"
-                    android:textColor="#FF94A3B8"
-                    android:textSize="12sp" />
-            </LinearLayout>
+            <TextView
+                android:id="@+id/desktop_mode_state"
+                android:layout_width="52dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/display_desktop_off"
+                android:textColor="#FFFFFFFF"
+                android:textSize="12sp" />
 
             <Switch
                 android:id="@+id/desktop_mode_switch"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content" />
+                android:layout_height="wrap_content"
+                android:textColor="#FFFFFFFF"
+                android:textSize="12sp" />
         </LinearLayout>
 
-        <!-- Check updates -->
+        <Button
+            android:id="@+id/display_reset"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:background="@drawable/display_button_bg"
+            android:text="@string/display_reset"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
+
         <Button
             android:id="@+id/display_check_update"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="42dp"
             android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
             android:background="@drawable/display_button_bg"
             android:text="@string/display_check_update"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
-            android:textSize="13sp" />
+            android:textSize="14sp" />
 
-        <!-- Reset & Close row -->
-        <LinearLayout
+        <Button
+            android:id="@+id/display_close"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/display_reset"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/display_button_bg"
-                android:text="@string/display_reset"
-                android:textAllCaps="false"
-                android:textColor="#FFD0D0D0"
-                android:textSize="13sp" />
-
-            <Button
-                android:id="@+id/display_close"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/display_button_bg"
-                android:text="@string/display_close"
-                android:textAllCaps="false"
-                android:textColor="#FFF97316"
-                android:textSize="13sp" />
-        </LinearLayout>
+            android:layout_height="42dp"
+            android:minHeight="0dp"
+            android:background="@drawable/display_button_bg"
+            android:text="@string/display_close"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp" />
     </LinearLayout>
 </FrameLayout>
