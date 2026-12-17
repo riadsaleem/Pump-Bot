@@ -84,7 +84,9 @@ class NotificationPollJobService : JobService() {
          */
         fun checkNow(context: Context, seedOnly: Boolean = false) {
             val appCtx = context.applicationContext
-            if (!seedOnly && !AppPrefs.isPhoneNotificationsEnabled(appCtx)) return
+            val globalEnabled = AppPrefs.isPhoneNotificationsEnabled(appCtx)
+            val enabledCreators = AppPrefs.getPhoneCreators(appCtx)
+            if (!seedOnly && !globalEnabled && enabledCreators.isEmpty()) return
             val cookie = try {
                 CookieManager.getInstance().getCookie("https://bots.avsdex.com")
             } catch (_: Throwable) {
@@ -129,6 +131,13 @@ class NotificationPollJobService : JobService() {
 
                     if (!read && !seen.contains(roundId) && createdAt > lastAt) {
                         val creator = a.optString("creator", "").trim()
+                        val creatorNorm = creator.removePrefix("@").lowercase()
+                        val allowedForCreator = globalEnabled ||
+                            (creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm))
+                        if (!allowedForCreator) {
+                            newlySeen.add(roundId)
+                            continue
+                        }
                         val botName = a.optString("name", "").trim().ifEmpty { "جولة جديدة" }
                         val creatorId = a.optString("creatorId", "").trim()
                         val newRound = a.optString("newRound", "").trim()
@@ -227,7 +236,7 @@ class NotificationPollJobService : JobService() {
     }
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (!AppPrefs.isPhoneNotificationsEnabled(applicationContext)) {
+        if (!AppPrefs.hasAnyPhoneNotificationsEnabled(applicationContext)) {
             return false
         }
         Thread({

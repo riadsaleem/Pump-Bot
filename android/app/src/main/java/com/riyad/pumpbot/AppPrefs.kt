@@ -23,6 +23,7 @@ object AppPrefs {
     private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_LAST_AUTO_UPDATE_MS = "last_auto_update_ms"
     private const val KEY_PHONE_NOTIF_ENABLED = "phone_notif_enabled"
+    private const val KEY_PHONE_CREATORS = "phone_notif_creators"
     private const val KEY_LAST_NOTIF_AT = "last_notif_at"
     private const val KEY_SEEN_NOTIF_IDS = "seen_notif_ids"
 
@@ -77,6 +78,26 @@ object AppPrefs {
     fun setPhoneNotificationsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_PHONE_NOTIF_ENABLED, enabled).apply()
     }
+
+    fun getPhoneCreators(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_PHONE_CREATORS, emptySet())?.toSet() ?: emptySet()
+
+    fun isCreatorPhoneEnabled(context: Context, creator: String): Boolean {
+        val clean = creator.trim().removePrefix("@").lowercase()
+        if (clean.isEmpty()) return isPhoneNotificationsEnabled(context)
+        return isPhoneNotificationsEnabled(context) || getPhoneCreators(context).contains(clean)
+    }
+
+    fun setCreatorPhoneEnabled(context: Context, creator: String, enabled: Boolean) {
+        val clean = creator.trim().removePrefix("@").lowercase()
+        if (clean.isEmpty()) return
+        val cur = getPhoneCreators(context).toMutableSet()
+        if (enabled) cur.add(clean) else cur.remove(clean)
+        prefs(context).edit().putStringSet(KEY_PHONE_CREATORS, cur).apply()
+    }
+
+    fun hasAnyPhoneNotificationsEnabled(context: Context): Boolean =
+        isPhoneNotificationsEnabled(context) || getPhoneCreators(context).isNotEmpty()
 
     fun getLastNotifiedAt(context: Context): Long =
         prefs(context).getLong(KEY_LAST_NOTIF_AT, 0L)

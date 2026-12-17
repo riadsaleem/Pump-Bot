@@ -673,7 +673,7 @@
     if (sm && sm.textContent !== subText) sm.textContent = subText;
   }
 
-  // ==================== PHONE NOTIFICATIONS UI ====================
+  // ==================== PHONE NOTIFICATIONS UI (PER-CREATOR + SAVE/OFF SYNC) ====================
   function getPhoneNotifState() {
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.isPhoneNotificationsEnabled) {
@@ -683,56 +683,109 @@
     return false;
   }
 
-  function togglePhoneNotif(nextVal, modalRoot) {
+  function getCreatorPhoneState(creator) {
+    try {
+      if (window.PumpBotBridge && window.PumpBotBridge.isCreatorPhoneEnabled) {
+        return !!window.PumpBotBridge.isCreatorPhoneEnabled(creator || '');
+      }
+    } catch (_) {}
+    return getPhoneNotifState();
+  }
+
+  function extractModalCreator(modal) {
+    try {
+      var txt = (modal.innerText || '');
+      var m = txt.match(/Alerts from\s+@?([A-Za-z0-9_.\-]+)/i) || txt.match(/when\s+@([A-Za-z0-9_.\-]+)/i);
+      if (m && m[1]) return m[1].trim().toLowerCase();
+    } catch (_) {}
+    return '';
+  }
+
+  function toggleGlobalPhoneNotif(nextVal) {
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.setPhoneNotificationsEnabled) {
         window.PumpBotBridge.setPhoneNotificationsEnabled(nextVal);
-      }
-      if (nextVal && modalRoot) {
-        var offRadio = modalRoot.querySelector('input[name="cr-alerts"][value="off"]');
-        var siteRadio = modalRoot.querySelector('input[name="cr-alerts"][value="site"]');
-        if (offRadio && offRadio.checked && siteRadio) {
-          siteRadio.click();
-        }
       }
     } catch (_) {}
     setTimeout(injectNotificationControls, 150);
   }
 
   function injectNotificationControls() {
-    var enabled = getPhoneNotifState();
+    var globalEnabled = getPhoneNotifState();
 
+    // 1. Inside Creator Alerts modal (.cr-portal): true per-creator multi-channel + Off sync + Save commit!
     var modal = document.querySelector('.cr-portal');
     if (modal) {
       var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
+      var siteInput = modal.querySelector('input[name="cr-alerts"][value="site"]');
+      var tgInput = modal.querySelector('input[name="cr-alerts"][value="telegram"]');
+      var bothInput = modal.querySelector('input[name="cr-alerts"][value="both"]');
       var offLabel = offInput ? offInput.closest('label') : null;
       var listParent = offLabel ? offLabel.parentElement : null;
+      var saveBtn = modal.querySelector('[data-testid="button-alerts-save"]');
       var phoneOption = modal.querySelector('#__pb_modal_phone_option');
 
       if (!phoneOption && listParent && offLabel) {
+        var creatorName = extractModalCreator(modal);
+        var initialPhone = !(offInput && offInput.checked) && getCreatorPhoneState(creatorName);
+        modal.__pbCreatorName = creatorName;
+        modal.__pbDraftPhone = initialPhone;
+
         phoneOption = document.createElement('label');
         phoneOption.id = '__pb_modal_phone_option';
         phoneOption.className = offLabel.className.replace(/\bon\b|\bchecked\b|\bactive\b/g, '').trim();
         phoneOption.innerHTML =
           '<input type="checkbox" style="position:absolute;opacity:0;pointer-events:none;" />' +
           '<span class="cr-radio" aria-hidden="true"></span>' +
-          '<span><b>On Phone (Pump Bot app)</b><small>Official Android notification on your phone when a new funding round opens.</small></span>';
+          '<span><b>On Phone (Pump Bot app)</b><small>Can be combined with Site or Both. Selecting Off disables all alerts including Phone.</small></span>';
 
         phoneOption.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          togglePhoneNotif(!getPhoneNotifState(), modal);
+          modal.__pbDraftPhone = !modal.__pbDraftPhone;
+          if (modal.__pbDraftPhone) {
+            // Ensure the site bell channel is enabled so Android receives this creator's alerts
+            if (offInput && offInput.checked && siteInput) {
+              siteInput.click();
+            } else if (tgInput && tgInput.checked && bothInput) {
+              bothInput.click();
+            }
+          }
+          syncModalVisual(modal);
         });
-        listParent.insertBefore(phoneOption, offLabel);
-      }
 
-      if (phoneOption) {
-        var isOffChecked = !!(offInput && offInput.checked);
-        if (enabled && !isOffChecked) phoneOption.classList.add('pb-radio-selected');
-        else phoneOption.classList.remove('pb-radio-selected');
+        // Clicking "Off" immediately turns OFF Phone alerts too!
+        if (offLabel && !offLabel.__pbOffHooked) {
+          offLabel.__pbOffHooked = true;
+          offLabel.addEventListener('click', function () {
+            modal.__pbDraftPhone = false;
+            setTimeout(function () { syncModalVisual(modal); }, 20);
+          });
+        }
+
+        // Commit per-creator Phone preference ONLY when user presses "Save"
+        if (saveBtn && !saveBtn.__pbSaveHooked) {
+          saveBtn.__pbSaveHooked = true;
+          saveBtn.addEventListener('click', function () {
+            try {
+              var finalOff = !!(offInput && offInput.checked);
+              var finalPhone = !finalOff && !!modal.__pbDraftPhone;
+              var cname = modal.__pbCreatorName || extractModalCreator(modal);
+              if (cname && window.PumpBotBridge && window.PumpBotBridge.setCreatorPhoneEnabled) {
+                window.PumpBotBridge.setCreatorPhoneEnabled(cname, finalPhone);
+              }
+            } catch (_) {}
+          }, true);
+        }
+
+        listParent.insertBefore(phoneOption, offLabel);
+        syncModalVisual(modal);
+      } else if (phoneOption) {
+        syncModalVisual(modal);
       }
     }
 
+    // 2. Inside Bell Notifications panel: quick global toggle for all followed creators
     var bellPanel = document.querySelector('[data-testid="panel-notifications"]');
     if (bellPanel) {
       var head = bellPanel.querySelector('.alerts-head');
@@ -742,23 +795,36 @@
         bar.id = '__pb_bell_phone_notif';
         bar.className = 'pb-bell-phone-bar';
         bar.innerHTML =
-          '<span>🔔 إشعارات الهاتف الرسمية</span>' +
+          '<span>🔔 إشعارات الهاتف لكل المتابَعين</span>' +
           '<button type="button" class="pb-phone-notif-btn"></button>';
         var bb = bar.querySelector('button');
         bb.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          togglePhoneNotif(!getPhoneNotifState(), null);
+          toggleGlobalPhoneNotif(!getPhoneNotifState());
         });
         head.parentElement.insertBefore(bar, head.nextSibling);
       }
       if (bar) {
         var b2 = bar.querySelector('button');
         if (b2) {
-          b2.textContent = enabled ? 'مفعّل ✓' : 'تفعيل';
-          b2.className = 'pb-phone-notif-btn' + (enabled ? ' on' : '');
+          b2.textContent = globalEnabled ? 'مفعّل ✓' : 'تفعيل';
+          b2.className = 'pb-phone-notif-btn' + (globalEnabled ? ' on' : '');
         }
       }
+    }
+  }
+
+  function syncModalVisual(modal) {
+    var phoneOption = modal.querySelector('#__pb_modal_phone_option');
+    var offInput = modal.querySelector('input[name="cr-alerts"][value="off"]');
+    if (!phoneOption) return;
+    var isOff = !!(offInput && offInput.checked);
+    if (isOff) modal.__pbDraftPhone = false;
+    if (modal.__pbDraftPhone && !isOff) {
+      phoneOption.classList.add('pb-radio-selected');
+    } else {
+      phoneOption.classList.remove('pb-radio-selected');
     }
   }
 

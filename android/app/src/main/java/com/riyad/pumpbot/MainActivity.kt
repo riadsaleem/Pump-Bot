@@ -229,21 +229,27 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
     }
 
     fun enablePhoneNotificationsWithPermission() {
+        AppPrefs.setPhoneNotificationsEnabled(this, true)
+        ensurePhoneNotifPermissionAndSchedule(showToast = true)
+    }
+
+    fun ensurePhoneNotifPermissionAndSchedule(showToast: Boolean) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3001)
             return
         }
-        activatePhoneNotifications()
+        activatePhoneNotifications(showToast)
     }
 
-    private fun activatePhoneNotifications() {
-        AppPrefs.setPhoneNotificationsEnabled(this, true)
+    private fun activatePhoneNotifications(showToast: Boolean = true) {
         CookieManager.getInstance().flush()
         NotificationPollJobService.schedule(this)
         Thread({ NotificationPollJobService.checkNow(this, seedOnly = true) }, "PumpBotNotifSeed").start()
-        Toast.makeText(this, "تم تفعيل إشعارات الهاتف الرسمية 🔔", Toast.LENGTH_SHORT).show()
+        if (showToast) {
+            Toast.makeText(this, "تم تفعيل إشعارات الهاتف الرسمية 🔔", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -254,7 +260,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 3001) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                activatePhoneNotifications()
+                activatePhoneNotifications(showToast = true)
             } else {
                 AppPrefs.setPhoneNotificationsEnabled(this, false)
                 Toast.makeText(this, "يرجى السماح بإذن الإشعارات لتفعيل إشعارات الهاتف.", Toast.LENGTH_LONG).show()
@@ -273,7 +279,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
             WebViewHolder.loadLastOrHome()
         }
         WebViewHolder.onResume()
-        if (AppPrefs.isPhoneNotificationsEnabled(this)) {
+        if (AppPrefs.hasAnyPhoneNotificationsEnabled(this)) {
             NotificationPollJobService.schedule(this)
         }
         AppUpdater.checkForUpdate(this, manual = false)

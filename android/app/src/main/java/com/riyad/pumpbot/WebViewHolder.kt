@@ -146,6 +146,33 @@ object WebViewHolder {
         }
 
         @JavascriptInterface
+        fun isCreatorPhoneEnabled(creator: String): Boolean {
+            val ctx = appContextRef ?: return false
+            return AppPrefs.isCreatorPhoneEnabled(ctx, creator)
+        }
+
+        @JavascriptInterface
+        fun setCreatorPhoneEnabled(creator: String, enabled: Boolean) {
+            val ctx = appContextRef ?: return
+            mainHandler.post {
+                AppPrefs.setCreatorPhoneEnabled(ctx, creator, enabled)
+                if (enabled) {
+                    val act = currentActivity()
+                    if (act is MainActivity) {
+                        act.ensurePhoneNotifPermissionAndSchedule(showToast = false)
+                    } else {
+                        NotificationPollJobService.schedule(ctx)
+                        Thread({ NotificationPollJobService.checkNow(ctx, seedOnly = true) }, "PumpBotNotifSeed").start()
+                    }
+                } else {
+                    if (!AppPrefs.hasAnyPhoneNotificationsEnabled(ctx)) {
+                        NotificationPollJobService.cancel(ctx)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun setPhoneNotificationsEnabled(enabled: Boolean) {
             val ctx = appContextRef ?: return
             mainHandler.post {
@@ -157,7 +184,7 @@ object WebViewHolder {
                     if (enabled) {
                         NotificationPollJobService.schedule(ctx)
                         Thread({ NotificationPollJobService.checkNow(ctx, seedOnly = true) }, "PumpBotNotifSeed").start()
-                    } else {
+                    } else if (!AppPrefs.hasAnyPhoneNotificationsEnabled(ctx)) {
                         NotificationPollJobService.cancel(ctx)
                     }
                 }
