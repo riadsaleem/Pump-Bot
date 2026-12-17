@@ -217,6 +217,18 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
         }
         root.addView(header)
 
+        // 0. All Rounds (كل الجولات — AVS الصافي)
+        root.addView(
+            createMenuItemRow(
+                title = "All Rounds (كل الجولات — AVS)",
+                subtitle = "أرباحك الحية + إحصائيات كل الجولات + صافي AVS طوال الوقت",
+                onClick = {
+                    dialog.dismiss()
+                    WebViewHolder.openAllRounds()
+                },
+            ),
+        )
+
         // 1. Text Size (حجم النص)
         val curTextZoom = AppPrefs.getTextZoom(this)
         root.addView(
@@ -637,6 +649,9 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
+        if (WebViewHolder.closeAllRoundsIfOpen()) {
+            return
+        }
         if (WebViewHolder.canGoBack()) {
             WebViewHolder.goBack()
         } else {

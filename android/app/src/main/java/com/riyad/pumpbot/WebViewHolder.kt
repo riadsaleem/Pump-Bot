@@ -56,6 +56,9 @@ object WebViewHolder {
     private var loaded: Boolean = false
     private var errored: Boolean = false
     private var tabRestorePending: Boolean = true
+    @Volatile
+    private var allRoundsOpen: Boolean = false
+    private var cachedAllRoundsJs: String? = null
 
     private var appContextRef: Context? = null
     private var attachedContainer: ViewGroup? = null
@@ -129,6 +132,11 @@ object WebViewHolder {
         @JavascriptInterface
         fun onTabRestored() {
             tabRestorePending = false
+        }
+
+        @JavascriptInterface
+        fun onAllRoundsVisibility(visible: Boolean) {
+            allRoundsOpen = visible
         }
     }
 
@@ -225,6 +233,34 @@ object WebViewHolder {
         webView?.onPause()
     }
 
+    fun openAllRounds() {
+        val view = webView ?: return
+        val ctx = appContextRef ?: return
+        val script = loadAllRoundsJs(ctx)
+        if (script.isNotEmpty()) {
+            view.evaluateJavascript(script, null)
+        }
+        view.evaluateJavascript("window.__pbOpenAllRounds && window.__pbOpenAllRounds();", null)
+    }
+
+    fun closeAllRoundsIfOpen(): Boolean {
+        if (!allRoundsOpen) return false
+        allRoundsOpen = false
+        webView?.evaluateJavascript("window.__pbCloseAllRounds && window.__pbCloseAllRounds();", null)
+        return true
+    }
+
+    private fun loadAllRoundsJs(context: Context): String {
+        cachedAllRoundsJs?.let { return it }
+        return try {
+            context.assets.open("all_rounds.js").bufferedReader(Charsets.UTF_8).use { it.readText() }.also {
+                cachedAllRoundsJs = it
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
     fun canGoBack(): Boolean = webView?.canGoBack() == true
 
     fun goBack() {
@@ -251,6 +287,7 @@ object WebViewHolder {
         loaded = false
         errored = false
         tabRestorePending = true
+        allRoundsOpen = false
         if (view != null) {
             try {
                 (view.parent as? ViewGroup)?.removeView(view)
@@ -495,6 +532,10 @@ object WebViewHolder {
                         buildHelperJs(pageZoom, isDesktop, savedTab, tabRestorePending),
                         null,
                     )
+                    val arJs = loadAllRoundsJs(ctx)
+                    if (arJs.isNotEmpty()) {
+                        v.evaluateJavascript(arJs, null)
+                    }
                 }
                 uiListener?.onPageFinished()
             }
@@ -638,6 +679,7 @@ object WebViewHolder {
         loaded = false
         errored = false
         tabRestorePending = true
+        allRoundsOpen = false
         return view
     }
 
