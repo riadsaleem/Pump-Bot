@@ -4,8 +4,15 @@
 
   var statementCache = null;
   var availableAvsCache = null;
+  var availableAvsAt = 0;                    // when the all-accounts total was captured
   var accountBalances = Object.create(null); // lowercase addr -> available AVS
+  var accountBalancesAt = 0;                 // when the per-account map was fetched
   var accountNames = Object.create(null);    // lowercase addr -> custom name
+  var prefixBalances = Object.create(null);  // '0xabcd' -> AVS captured from My Positions DOM
+  var avsUsdPrice = null;                    // last known AVS price in USD (never invented)
+  var avsUsdPriceAt = 0;
+  var balancesFetching = false;
+  var lastBalancesFetchAt = 0;
   var lastError = null;
   var lastFetchAt = 0;
   var fetching = false;
@@ -33,6 +40,17 @@
       Object.keys(savedNames).forEach(function (k) {
         if (savedNames[k]) accountNames[k.toLowerCase()] = String(savedNames[k]);
       });
+    }
+    var savedPrefix = JSON.parse(localStorage.getItem('__pb_prefix_bals') || '{}');
+    if (savedPrefix && typeof savedPrefix === 'object') {
+      Object.keys(savedPrefix).forEach(function (k) {
+        if (isFinite(savedPrefix[k])) prefixBalances[k.toLowerCase()] = Number(savedPrefix[k]);
+      });
+    }
+    var savedPrice = JSON.parse(localStorage.getItem('__pb_avs_usd_price') || 'null');
+    if (savedPrice && isFinite(savedPrice.p) && savedPrice.p > 0) {
+      avsUsdPrice = Number(savedPrice.p);
+      avsUsdPriceAt = Number(savedPrice.t) || 0;
     }
   } catch (_) {}
 
@@ -79,7 +97,7 @@
       '.pbrr-nav-btn { display: inline-flex; align-items: center; gap: 7px; background: rgba(255,255,255,0.04); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.12); border-radius: 10px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }' +
       '.pbrr-nav-btn.primary { background: rgba(249,115,22,0.12); color: #f97316; border-color: rgba(249,115,22,0.42); }' +
       /* Site-identical Smart Account dropdown (matching My Positions) */
-      '.pbrr-acc-row { display: flex; align-items: center; gap: 10px; margin: 14px 0 12px; }' +
+      '.pbrr-acc-row { display: flex; align-items: stretch; gap: 10px; margin: 14px 0 12px; }' +
       '.pbrr-acc-trigger { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: rgba(255,255,255,0.03); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 10px 13px; cursor: pointer; text-align: left; color: #fff; }' +
       '.pbrr-acc-trigger.open { border-color: rgba(249,115,22,0.45); box-shadow: inset 0 1px 0 rgba(249,115,22,0.2); }' +
       '.pbrr-acc-left { display: flex; align-items: center; gap: 10px; min-width: 0; }' +
@@ -89,6 +107,11 @@
       '.pbrr-acc-sub { font-size: 11.5px; color: #94a3b8; display: block; }' +
       '.pbrr-acc-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }' +
       '.pbrr-acc-count { width: 24px; height: 24px; border-radius: 999px; background: #f97316; color: #0b0d12; font-size: 11.5px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }' +
+      /* Balance box replacing the old LIVE pill (v1.0.27) */
+      '.pbrr-bal-box { flex: 0 0 auto; min-width: 116px; max-width: 152px; display: flex; flex-direction: column; justify-content: center; gap: 1px; background: rgba(34,197,94,0.07); border: 1px solid rgba(34,197,94,0.35); border-radius: 14px; padding: 8px 12px; text-align: left; }' +
+      '.pbrr-bal-box-k { font-size: 9.5px; letter-spacing: 1px; color: #4ade80; text-transform: uppercase; font-weight: 800; white-space: nowrap; }' +
+      '.pbrr-bal-box-avs { font-size: 15px; font-weight: 800; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
+      '.pbrr-bal-box-usd { font-size: 11.5px; font-weight: 600; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }' +
       '.pbrr-acc-menu { background: rgba(16,18,24,0.96); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid rgba(249,115,22,0.28); border-radius: 16px; padding: 12px; margin-bottom: 14px; box-shadow: 0 16px 36px rgba(0,0,0,0.55); }' +
       '.pbrr-acc-search { width: 100%; background: rgba(255,255,255,0.03); color: #fff; border: 1px solid rgba(249,115,22,0.32); border-radius: 10px; padding: 10px 12px; font-size: 13px; outline: none; margin-bottom: 10px; }' +
       '.pbrr-acc-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: transparent; border: 1px solid transparent; border-radius: 12px; padding: 10px; cursor: pointer; text-align: left; color: #fff; margin-bottom: 4px; }' +
@@ -172,60 +195,302 @@
     } catch (_) {}
   }
 
+  // ---- AVS/USD price (v1.0.27): captured, never invented. Sources, freshest
+  // wins: pbswap/me price/usd fields, statement funded/result usd fields,
+  // My Positions KPI $/AVS pairs. Persisted so the balance box can show USD
+  // on first open; placeholder $— until a real price has been seen.
+  function saneAvsPrice(p) {
+    return (isFinite(p) && p >= 0.0001 && p <= 10000) ? p : null;
+  }
+
+  function setAvsUsdPrice(p) {
+    p = saneAvsPrice(p);
+    if (!p) return;
+    var changed = !avsUsdPrice || Math.abs(p - avsUsdPrice) / avsUsdPrice > 0.001;
+    avsUsdPrice = p;
+    avsUsdPriceAt = Date.now();
+    try { localStorage.setItem('__pb_avs_usd_price', JSON.stringify({ p: p, t: avsUsdPriceAt })); } catch (_) {}
+    if (changed && resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
+  }
+
+  function pickPriceField(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    var fields = ['avsPrice', 'priceUsd', 'usdPrice', 'avsUsdPrice', 'avsUsd', 'usdPerAvs', 'price'];
+    for (var i = 0; i < fields.length; i++) {
+      var raw = obj[fields[i]];
+      if (raw == null || raw === '' || typeof raw === 'object') continue;
+      var n = parseFloat(String(raw).replace(/,/g, ''));
+      if (!isFinite(n) || n <= 0) continue;
+      if (n > 1e6) n = n / 1e18; // wei-scaled price
+      var p = saneAvsPrice(n);
+      if (p) return p;
+    }
+    return null;
+  }
+
+  function pickUsdField(obj) {
+    if (!obj || typeof obj !== 'object') return null;
+    var fields = ['usdValue', 'valueUsd', 'amountUsd', 'usdAmount', 'balanceUsd', 'usd', 'dollars'];
+    for (var i = 0; i < fields.length; i++) {
+      var raw = obj[fields[i]];
+      if (raw == null || raw === '' || typeof raw === 'object') continue;
+      var n = parseFloat(String(raw).replace(/,/g, ''));
+      if (isFinite(n) && n > 0) return n;
+    }
+    return null;
+  }
+
+  // Defensive pbswap account parsing (v1.0.27 root-cause fix): the selected
+  // account's name/address were known but its balance was missing, so its
+  // balance field name differs from shares/avs/avsBalance. Accept every
+  // plausible variant, including a nested {shares|avs|amount|value} object.
+  function pickBalanceRaw(a) {
+    if (!a || typeof a !== 'object') return null;
+    var fields = ['shares', 'avs', 'avsBalance', 'availableShares', 'available',
+      'balance', 'balanceShares', 'avsShares', 'availableAvs', 'amount'];
+    for (var i = 0; i < fields.length; i++) {
+      var raw = a[fields[i]];
+      if (raw == null || raw === '') continue;
+      if (typeof raw === 'object') {
+        var nested = pickBalanceRaw(raw);
+        if (nested != null) return nested;
+        continue;
+      }
+      return raw;
+    }
+    return null;
+  }
+
+  function pickAccountAddress(a) {
+    if (!a || typeof a !== 'object') return '';
+    var fields = ['address', 'account', 'smartAccount', 'smart_account',
+      'accountAddress', 'wallet', 'owner', 'id'];
+    for (var i = 0; i < fields.length; i++) {
+      var raw = a[fields[i]];
+      if (raw == null) continue;
+      var s = String(raw).trim().toLowerCase();
+      if (/^0x[0-9a-f]{10,}$/.test(s)) return s;
+    }
+    return '';
+  }
+
+  function fmtUsd(num) {
+    var n = isFinite(num) ? num : 0;
+    var str = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return (n < -0.0049 ? '-$' : '$') + str;
+  }
+
+  // Pure balance resolution (unit-tested): direct per-account balance, else
+  // derivation fallback — total minus known balances, only when exactly one
+  // account in the union is missing and the caller says data is fresh.
+  function pbResolveBalance(selectedAcc, totalAvs, balances, allAccounts, fresh) {
+    if (selectedAcc === 'all') {
+      return (totalAvs != null && isFinite(totalAvs)) ? totalAvs : null;
+    }
+    if (balances && balances[selectedAcc] != null && isFinite(balances[selectedAcc])) {
+      return balances[selectedAcc];
+    }
+    if (!fresh || totalAvs == null || !isFinite(totalAvs)) return null;
+    var union = Object.create(null);
+    (allAccounts || []).forEach(function (acc) { if (acc) union[acc] = true; });
+    Object.keys(balances || {}).forEach(function (acc) { union[acc] = true; });
+    var missing = [];
+    var knownSum = 0;
+    Object.keys(union).forEach(function (acc) {
+      if (balances && balances[acc] != null && isFinite(balances[acc])) knownSum += balances[acc];
+      else missing.push(acc);
+    });
+    if (missing.length === 1 && missing[0] === selectedAcc) {
+      var derived = totalAvs - knownSum;
+      if (derived >= -0.005) return Math.max(derived, 0);
+    }
+    return null;
+  }
+
+  function pbInPositionAvs(rows, selectedAcc) {
+    var sum = 0;
+    (rows || []).forEach(function (r) {
+      if (selectedAcc !== 'all' && r.account !== selectedAcc) return;
+      if (r.status === 'trading' || r.status === 'funding' || r.status === 'settling') {
+        sum += r.fundedAvs || 0;
+      }
+    });
+    return sum;
+  }
+
+  // Balance box replacing LIVE (v1.0.27): AVS bold, USD underneath, $— when
+  // no real price has been captured yet.
+  function pbBalanceBoxHtml(balanceAvs, price) {
+    var avsTxt = (balanceAvs != null && isFinite(balanceAvs)) ? fmtAvs(balanceAvs, false) : '— AVS';
+    var usdTxt = (balanceAvs != null && isFinite(balanceAvs) && price != null && isFinite(price) && price > 0)
+      ? ('≈ ' + fmtUsd(balanceAvs * price))
+      : '$—';
+    return '<div class="pbrr-bal-box">' +
+      '<span class="pbrr-bal-box-k">Balance</span>' +
+      '<span class="pbrr-bal-box-avs">' + escHtml(avsTxt) + '</span>' +
+      '<span class="pbrr-bal-box-usd">' + escHtml(usdTxt) + '</span>' +
+    '</div>';
+  }
+
+  function knownAccountList() {
+    var list = [];
+    Object.keys(accountNames).forEach(function (acc) { if (list.indexOf(acc) === -1) list.push(acc); });
+    Object.keys(accountBalances).forEach(function (acc) { if (list.indexOf(acc) === -1) list.push(acc); });
+    (statementCache || []).forEach(function (r) {
+      if (r.account && list.indexOf(r.account) === -1) list.push(r.account);
+    });
+    return list;
+  }
+
+  // Selected scope's available balance with every fallback (v1.0.27):
+  // direct map (incl. persisted) -> My Positions DOM prefix capture ->
+  // total-minus-known derivation when fresh and exactly one account missing.
+  function resolveSelectedBalance(selectedAcc) {
+    if (selectedAcc !== 'all' &&
+        !(accountBalances[selectedAcc] != null && isFinite(accountBalances[selectedAcc]))) {
+      var prefix = selectedAcc.slice(0, 6);
+      if (prefixBalances[prefix] != null && isFinite(prefixBalances[prefix])) {
+        return prefixBalances[prefix]; // fallback (b): DOM capture for this account
+      }
+    }
+    var now = Date.now();
+    // Derivation fallback (a) requires a fresh total; per-account values may
+    // come from the last fetch or the persisted map.
+    var fresh = availableAvsAt > 0 && (now - availableAvsAt < 10 * 60 * 1000);
+    return pbResolveBalance(selectedAcc, availableAvsCache, accountBalances, knownAccountList(), fresh);
+  }
+
   function captureAvailableAvsFromDom() {
     try {
       var kpis = document.querySelectorAll('[data-testid="page-positions"] .kpis .kpi');
       if (!kpis || kpis.length < 4) return;
+
+      // Price from KPI $/AVS pairs: largest AVS card (Smart Accounts) wins.
+      var bestAvs = 0;
+      var bestPrice = null;
+      for (var i = 0; i < kpis.length; i++) {
+        var txt = kpis[i].textContent || '';
+        var usdM = txt.match(/\$\s*([\d,]+(?:\.\d+)?)/);
+        var avsM = txt.match(/([\d,]+(?:\.\d+)?)\s*AVS/i);
+        if (!usdM || !avsM) continue;
+        var usd = parseFloat(usdM[1].replace(/,/g, ''));
+        var avs = parseFloat(avsM[1].replace(/,/g, ''));
+        if (isFinite(usd) && isFinite(avs) && avs >= 20 && usd > 0 && avs > bestAvs) {
+          var p = saneAvsPrice(usd / avs);
+          if (p) { bestAvs = avs; bestPrice = p; }
+        }
+      }
+      if (bestPrice) setAvsUsdPrice(bestPrice);
+
       var smartCard = kpis[3];
       var cur2 = smartCard.querySelector('small.cur2');
       if (!cur2) return;
       var m = (cur2.textContent || '').match(/([\d,]+(?:\.\d+)?)\s*AVS/i);
-      if (m) {
-        var v = parseFloat(m[1].replace(/,/g, ''));
-        if (isFinite(v) && !detectSelectedAccountPrefix()) {
+      if (!m) return;
+      var v = parseFloat(m[1].replace(/,/g, ''));
+      if (!isFinite(v)) return;
+      var prefix = detectSelectedAccountPrefix();
+      if (!prefix) {
+        if (availableAvsCache === null || Math.abs(v - availableAvsCache) > 0.005) {
           availableAvsCache = v;
           try { localStorage.setItem('__pb_last_avail_avs', String(v)); } catch (_) {}
+        }
+        availableAvsAt = Date.now();
+      } else {
+        // Single account selected on My Positions: Smart Accounts KPI is
+        // that account's balance — capture it (fallback (b), v1.0.27).
+        if (prefixBalances[prefix] == null || Math.abs(v - prefixBalances[prefix]) > 0.005) {
+          prefixBalances[prefix] = v;
+          try { localStorage.setItem('__pb_prefix_bals', JSON.stringify(prefixBalances)); } catch (_) {}
+        }
+        var matches = knownAccountList().filter(function (acc) { return acc.indexOf(prefix) === 0; });
+        if (matches.length === 1 && accountBalances[matches[0]] == null) {
+          accountBalances[matches[0]] = v;
+          accountBalancesAt = Date.now();
         }
       }
     } catch (_) {}
   }
 
-  function fetchAvailableAvsFromApi() {
+  function fetchAvailableAvsFromApi(force) {
+    var now = Date.now();
+    if (balancesFetching) return;
+    if (!force && now - lastBalancesFetchAt < 2000) return;
+    balancesFetching = true;
+    lastBalancesFetchAt = now;
     fetch('/avs/v2/pbswap/me', { cache: 'no-store', credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (json) {
-        if (!json || json.ok !== true) return;
-        var sum = 0;
-        var found = false;
-        if (Array.isArray(json.accounts)) {
-          for (var i = 0; i < json.accounts.length; i++) {
-            var a = json.accounts[i];
-            var addr = String(a.address || a.account || '').toLowerCase();
-            var nm = String(a.name || a.label || a.title || '').trim();
-            if (addr && nm) accountNames[addr] = nm;
-            var raw = a.shares != null ? a.shares : (a.avs != null ? a.avs : (a.avsBalance != null ? a.avsBalance : null));
-            if (raw != null) {
-              var val = parseWei(raw);
+        balancesFetching = false;
+        if (!json || json.ok === false) return;
+        var changed = false;
+        var topPrice = pickPriceField(json) ||
+          (json.balances ? pickPriceField(json.balances) : null) ||
+          (json.data ? pickPriceField(json.data) : null);
+        if (topPrice) setAvsUsdPrice(topPrice);
+
+        var accountsArr = Array.isArray(json.accounts) ? json.accounts
+          : (Array.isArray(json.smartAccounts) ? json.smartAccounts
+          : (Array.isArray(json.wallets) ? json.wallets
+          : (json.data && Array.isArray(json.data.accounts) ? json.data.accounts : null)));
+
+        if (accountsArr) {
+          var sum = 0;
+          var foundCount = 0;
+          var missingCount = 0;
+          for (var i = 0; i < accountsArr.length; i++) {
+            var a = accountsArr[i];
+            if (!a || typeof a !== 'object') continue;
+            var addr = pickAccountAddress(a);
+            var nm = String(a.name || a.label || a.title || a.username || '').trim();
+            if (addr && nm && accountNames[addr] !== nm) { accountNames[addr] = nm; changed = true; }
+            var raw = pickBalanceRaw(a);
+            var usdVal = pickUsdField(a);
+            var val = null;
+            if (raw != null) val = parseWei(raw);
+            else if (usdVal != null && avsUsdPrice) val = usdVal / avsUsdPrice; // USD-only fallback
+            if (val != null && isFinite(val)) {
               sum += val;
-              found = true;
-              if (addr) accountBalances[addr] = val;
+              foundCount++;
+              if (addr && (accountBalances[addr] == null || Math.abs(accountBalances[addr] - val) > 0.005)) {
+                accountBalances[addr] = val;
+                changed = true;
+              }
+              if (usdVal != null && val > 0) setAvsUsdPrice(usdVal / val);
+            } else if (addr) {
+              missingCount++;
+            }
+          }
+          if (foundCount > 0) {
+            accountBalancesAt = Date.now();
+            // Only a complete sum may replace the all-accounts total; a
+            // partial sum (one account's balance field unparsed) must not
+            // shrink it — the DOM/persisted total + derivation fallback
+            // then recover the missing account (v1.0.27).
+            if (missingCount === 0) {
+              if (availableAvsCache === null || Math.abs(sum - availableAvsCache) > 0.005) changed = true;
+              availableAvsCache = sum;
+              availableAvsAt = Date.now();
             }
           }
         } else if (json.balances && (json.balances.AVS != null || json.balances.shares != null)) {
-          sum = parseWei(json.balances.AVS != null ? json.balances.AVS : json.balances.shares);
-          found = true;
+          var total = parseWei(json.balances.AVS != null ? json.balances.AVS : json.balances.shares);
+          if (isFinite(total)) {
+            if (availableAvsCache === null || Math.abs(total - availableAvsCache) > 0.005) changed = true;
+            availableAvsCache = total;
+            availableAvsAt = Date.now();
+            var balUsd = pickUsdField(json.balances);
+            if (balUsd != null && total > 0) setAvsUsdPrice(balUsd / total);
+          }
         }
-        if (found && isFinite(sum)) {
-          availableAvsCache = sum;
-          try {
-            localStorage.setItem('__pb_last_avail_avs', String(sum));
-            localStorage.setItem('__pb_last_acc_bals', JSON.stringify(accountBalances));
-            localStorage.setItem('__pb_last_acc_names', JSON.stringify(accountNames));
-          } catch (_) {}
-          if (resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
-        }
+        try {
+          if (availableAvsCache !== null) localStorage.setItem('__pb_last_avail_avs', String(availableAvsCache));
+          localStorage.setItem('__pb_last_acc_bals', JSON.stringify(accountBalances));
+          localStorage.setItem('__pb_last_acc_names', JSON.stringify(accountNames));
+        } catch (_) {}
+        if (changed && resultsOverlay && resultsOverlay.style.display !== 'none') renderResultsRound();
       })
-      .catch(function () {});
+      .catch(function () { balancesFetching = false; });
   }
 
   function fetchStatementIfNeeded(force) {
@@ -244,6 +509,24 @@
         if (!json || json.ok !== true || !Array.isArray(json.rows)) {
           throw new Error((json && json.message) || 'Unavailable');
         }
+        // AVS/USD price from statement usd fields beside shares, if present
+        // (v1.0.27): most recent row with both wins.
+        var stmtPrice = pickPriceField(json);
+        for (var pi = 0; pi < json.rows.length; pi++) {
+          var prow = json.rows[pi] || {};
+          var parts = [prow.funded, prow.result, prow.returned];
+          for (var pj = 0; pj < parts.length; pj++) {
+            var part = parts[pj];
+            if (!part || typeof part !== 'object') continue;
+            var partUsd = pickUsdField(part);
+            var partAvs = part.shares != null ? parseWei(part.shares) : null;
+            if (partUsd != null && partAvs != null && partAvs > 1) {
+              var ratio = saneAvsPrice(partUsd / partAvs);
+              if (ratio) stmtPrice = ratio;
+            }
+          }
+        }
+        if (stmtPrice) setAvsUsdPrice(stmtPrice);
         statementCache = json.rows.map(function (r) {
           var fObj = r.funded || {};
           var resObj = r.result || null;
@@ -379,12 +662,9 @@
     var list = Object.keys(groupsMap).map(function (k) { return groupsMap[k]; });
     list.sort(function (a, b) { return b.sortTs - a.sortTs; });
 
-    var baseAvail = null;
-    if (selectedAcc === 'all') {
-      if (availableAvsCache !== null && isFinite(availableAvsCache)) baseAvail = availableAvsCache;
-    } else if (accountBalances[selectedAcc] != null && isFinite(accountBalances[selectedAcc])) {
-      baseAvail = accountBalances[selectedAcc];
-    }
+    // Single account gets the same Start/End balances as All (v1.0.27):
+    // direct balance, DOM prefix capture, or total-minus-known derivation.
+    var baseAvail = resolveSelectedBalance(selectedAcc);
 
     var runningEnd = baseAvail !== null ? (baseAvail + inPosAvs) : null;
     for (var j = 0; j < list.length; j++) {
@@ -442,7 +722,7 @@
           var txt = ptr.querySelector('span:last-child');
           if (txt) txt.textContent = 'Refreshing…';
         }
-        fetchAvailableAvsFromApi();
+        fetchAvailableAvsFromApi(true);
         fetchStatementIfNeeded(true);
         setTimeout(function () {
           var p2 = el.querySelector('#__pb_rr_ptr');
@@ -507,7 +787,8 @@
         var nm = accountNames[addr] || shortAddr(addr);
         if (q && nm.toLowerCase().indexOf(q) === -1 && addr.indexOf(q) === -1) continue;
         var initial = nm.charAt(0).toUpperCase();
-        var balTag = accountBalances[addr] != null ? fmtAvs(accountBalances[addr], false) : '';
+        var accBal = resolveSelectedBalance(addr);
+        var balTag = accBal !== null ? fmtAvs(accBal, false) : '';
         itemRows.push(
           '<button type="button" class="pbrr-acc-item' + (resultsAccount === addr ? ' selected' : '') + '" data-rr-acc="' + escHtml(addr) + '">' +
             '<div class="pbrr-acc-left">' +
@@ -525,6 +806,13 @@
         '</div>';
     }
 
+    // Current balance box replacing LIVE (v1.0.27): available + in-position
+    // funded for the selected scope, matching the latest card's End balance.
+    var selAvail = resolveSelectedBalance(resultsAccount);
+    var selCurrentBal = selAvail !== null
+      ? selAvail + pbInPositionAvs(allRows, resultsAccount)
+      : null;
+
     var accHtml =
       '<div class="pbrr-acc-row">' +
         '<button type="button" id="__pb_rr_acc_btn" class="pbrr-acc-trigger' + (resultsAccDropdownOpen ? ' open' : '') + '">' +
@@ -541,7 +829,7 @@
             '<span style="color:#94a3b8;font-size:14px;">' + (resultsAccDropdownOpen ? '⌃' : '⌄') + '</span>' +
           '</div>' +
         '</button>' +
-        '<span class="live">LIVE</span>' +
+        pbBalanceBoxHtml(selCurrentBal, avsUsdPrice) +
       '</div>' +
       accMenuHtml;
 
@@ -636,6 +924,7 @@
       accBtn.addEventListener('click', function () {
         resultsAccDropdownOpen = !resultsAccDropdownOpen;
         renderResultsRound();
+        if (resultsAccDropdownOpen) fetchAvailableAvsFromApi(true);
       });
     }
 
@@ -656,6 +945,9 @@
         resultsAccDropdownOpen = false;
         resultsAccSearch = '';
         renderResultsRound();
+        // Refetch balances on account switch (v1.0.27) so a single
+        // account's Start/End + balance box fill in as soon as data lands.
+        fetchAvailableAvsFromApi(true);
       });
     }
 
@@ -685,7 +977,7 @@
         window.PumpBotBridge.onAllRoundsVisibility(true);
       }
     } catch (_) {}
-    fetchAvailableAvsFromApi();
+    fetchAvailableAvsFromApi(true);
     fetchStatementIfNeeded(true);
     renderResultsRound();
 

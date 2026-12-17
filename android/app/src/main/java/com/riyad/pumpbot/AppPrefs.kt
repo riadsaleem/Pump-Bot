@@ -22,6 +22,8 @@ object AppPrefs {
     private const val KEY_LAST_URL = "last_url"
     private const val KEY_LAST_TAB = "last_tab"
     private const val KEY_LAST_AUTO_UPDATE_MS = "last_auto_update_ms"
+    private const val KEY_DISMISSED_UPDATE_VERSION = "dismissed_update_version"
+    private const val KEY_DISMISSED_UPDATE_MS = "dismissed_update_ms"
     private const val KEY_PHONE_NOTIF_ENABLED = "phone_notif_enabled"
     private const val KEY_PHONE_CREATORS = "phone_notif_creators"
     private const val KEY_LAST_NOTIF_AT = "last_notif_at"
@@ -70,6 +72,20 @@ object AppPrefs {
 
     fun setLastAutoUpdateCheckMs(context: Context, ms: Long) {
         prefs(context).edit().putLong(KEY_LAST_AUTO_UPDATE_MS, ms).apply()
+    }
+
+    /** Version the user dismissed with «لاحقاً», and when (v1.0.27). */
+    fun getDismissedUpdateVersion(context: Context): String =
+        prefs(context).getString(KEY_DISMISSED_UPDATE_VERSION, "") ?: ""
+
+    fun getDismissedUpdateMs(context: Context): Long =
+        prefs(context).getLong(KEY_DISMISSED_UPDATE_MS, 0L)
+
+    fun setDismissedUpdate(context: Context, versionName: String, ms: Long) {
+        prefs(context).edit()
+            .putString(KEY_DISMISSED_UPDATE_VERSION, versionName)
+            .putLong(KEY_DISMISSED_UPDATE_MS, ms)
+            .apply()
     }
 
     fun isPhoneNotificationsEnabled(context: Context): Boolean =

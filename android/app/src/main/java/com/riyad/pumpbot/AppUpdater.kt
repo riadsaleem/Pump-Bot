@@ -19,6 +19,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   releases/latest redirect page so update checks never fail.
  * - Tapping "تحديث" opens the APK / release download directly in the browser.
  * - Manual check on latest version displays Toast: "أنت الآن في آخر تحديث".
+ * - v1.0.27 promptness: auto-check on every cold start and on resume when the
+ *   last auto-check was over 30 minutes ago (was 24h, so a same-day release
+ *   could go unannounced). Dismissing a version with «لاحقاً» suppresses that
+ *   same version for the rest of the day; a newer version alerts immediately.
  */
 object AppUpdater {
 
@@ -26,9 +30,42 @@ object AppUpdater {
         "https://api.github.com/repos/riadsaleem/Pump-Bot/releases/latest"
     private const val RELEASES_WEB_URL =
         "https://github.com/riadsaleem/Pump-Bot/releases/latest"
-    private const val AUTO_CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000L
+    private const val AUTO_CHECK_INTERVAL_MS = 30L * 60 * 1000L
 
     private val checking = AtomicBoolean(false)
+
+    /** First auto-check after process start always runs (cold start). */
+    @Volatile
+    private var coldStartChecked = false
+
+    /** Pure throttle logic (unit-testable): cold start always, else 30 min. */
+    internal fun shouldAutoCheck(nowMs: Long, lastCheckMs: Long, coldStart: Boolean): Boolean =
+        coldStart || lastCheckMs <= 0L || nowMs - lastCheckMs >= AUTO_CHECK_INTERVAL_MS
+
+    /**
+     * Pure dismissal logic (unit-testable): manual always shows; a version
+     * dismissed today stays hidden today; any other (newer) version shows.
+     */
+    internal fun shouldShowUpdate(
+        manual: Boolean,
+        remoteVersion: String,
+        dismissedVersion: String,
+        dismissedAtMs: Long,
+        dayStartMs: Long,
+    ): Boolean {
+        if (manual) return true
+        if (dismissedVersion.isEmpty() || dismissedVersion != remoteVersion) return true
+        return dismissedAtMs < dayStartMs
+    }
+
+    private fun startOfTodayMs(): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
 
     data class ReleaseInfo(
         val versionName: String,
@@ -40,8 +77,10 @@ object AppUpdater {
     fun checkForUpdate(activity: Activity, manual: Boolean) {
         val now = System.currentTimeMillis()
         if (!manual) {
+            val coldStart = !coldStartChecked
+            coldStartChecked = true
             val lastCheck = AppPrefs.getLastAutoUpdateCheckMs(activity)
-            if (now - lastCheck < AUTO_CHECK_INTERVAL_MS) return
+            if (!shouldAutoCheck(now, lastCheck, coldStart)) return
         }
         if (!checking.compareAndSet(false, true)) {
             if (manual) {
@@ -73,11 +112,18 @@ object AppUpdater {
                     localCode = installedCode,
                 )
 
-                if (isNewer) {
+                val show = isNewer && shouldShowUpdate(
+                    manual = manual,
+                    remoteVersion = release.versionName,
+                    dismissedVersion = AppPrefs.getDismissedUpdateVersion(activity),
+                    dismissedAtMs = AppPrefs.getDismissedUpdateMs(activity),
+                    dayStartMs = startOfTodayMs(),
+                )
+                if (show) {
                     runOnUi(activity) {
                         showUpdatePrompt(activity, installedName, release)
                     }
-                } else if (manual) {
+                } else if (manual && !isNewer) {
                     runOnUi(activity) {
                         Toast.makeText(activity, "أنت الآن في آخر تحديث", Toast.LENGTH_SHORT).show()
                     }
@@ -242,7 +288,16 @@ object AppUpdater {
                     Toast.makeText(activity, "تعذر فتح رابط التحديث في المتصفح.", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("لاحقاً", null)
+            .setNegativeButton("لاحقاً") { _, _ ->
+                AppPrefs.setDismissedUpdate(
+                    activity, release.versionName, System.currentTimeMillis(),
+                )
+            }
+            .setOnCancelListener {
+                AppPrefs.setDismissedUpdate(
+                    activity, release.versionName, System.currentTimeMillis(),
+                )
+            }
             .show()
     }
 

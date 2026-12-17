@@ -74,3 +74,28 @@ cd android
   all -> native both, phone on; off -> native off, phone off.
   Legacy phone-only state (native site + phone on + phoneOnly flag)
   migrates to the single Phone selection on open.
+
+## v1.0.27 (local build, not yet published)
+
+- Results Round single account now shows Start/End balances on every
+  period card (day/week/month), same as All accounts. Root cause: the
+  selected account's balance field in `/avs/v2/pbswap/me` was not parsed
+  (name/address were known, balance missing), and account switching never
+  refetched. Parsing is now defensive (address/balance field variants,
+  nested balance objects), balances refetch on Results open, account
+  switch, dropdown open, and pull-to-refresh, a partial per-account sum
+  no longer shrinks the all-accounts total, and fallbacks recover a
+  missing balance: My Positions Smart Accounts KPI capture for the
+  selected account, then total-minus-known derivation when exactly one
+  account is missing and the total is fresh.
+- The green LIVE pill beside the account picker is replaced by a
+  Balance box: current balance (available + in-position) in AVS with
+  its USD value underneath, for All accounts or the selected account.
+  The AVS/USD price is captured from pbswap/statement USD fields or
+  My Positions KPI $/AVS pairs and persisted; `$—` is shown until a
+  real price has been seen (never invented).
+- Update alert promptness: auto-check on every cold start and on resume
+  when the last auto-check was over 30 minutes ago (was 24h). Dismissing
+  a version with «لاحقاً» hides that same version for the rest of the
+  day; a newer version alerts immediately. Manual check always shows
+  the result; download stays browser-only via GitHub Releases.
