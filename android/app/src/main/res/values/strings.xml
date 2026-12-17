@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pump Bot</string>
-    <string name="menu_desc">القائمة والإعدادات</string>
+    <string name="display_options">خيارات العرض</string>
+    <string name="display_font_size">حجم الخط</string>
+    <string name="display_page_zoom">تكبير الصفحة</string>
+    <string name="display_desktop_mode">تشغيل ككمبيوتر</string>
+    <string name="display_desktop_on">مفعّل</string>
+    <string name="display_desktop_off">متوقف</string>
+    <string name="display_check_update">فحص التحديثات</string>
+    <string name="display_reset">إعادة ضبط</string>
+    <string name="display_close">إغلاق</string>
 </resources>
