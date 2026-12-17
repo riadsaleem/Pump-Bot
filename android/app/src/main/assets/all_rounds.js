@@ -773,7 +773,116 @@
     } catch (_) {}
   }
 
+  var walletApiFetching = false;
+  var lastWalletApiAt = 0;
+
+  function computeFundingByAccount() {
+    var map = Object.create(null);
+    if (!Array.isArray(statementCache)) return map;
+    for (var i = 0; i < statementCache.length; i++) {
+      var r = statementCache[i];
+      if (r && r.status === 'funding' && r.account) {
+        map[r.account] = (map[r.account] || 0) + (r.fundedAvs || 0);
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Direct official smart-account balance loader (same endpoints My Positions uses):
+   * 1) GET /avs/v2/auth/wallet/accounts
+   * 2) GET /avs/v2/auth/wallet/balances?accountId=<id> (in parallel for all active BSC accounts)
+   * Loads every sub-account's exact name + AVS balance automatically without ever visiting My Positions.
+   */
+  function fetchWalletAccountsAndBalances(force) {
+    var now = Date.now();
+    if (walletApiFetching) return;
+    if (!force && lastWalletApiAt > 0 && (now - lastWalletApiAt < 12000)) return;
+    walletApiFetching = true;
+    lastWalletApiAt = now;
+
+    fetch('/avs/v2/auth/wallet/accounts', { cache: 'no-store', credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (json) {
+        if (!json || json.ok !== true || !Array.isArray(json.accounts)) {
+          walletApiFetching = false;
+          return;
+        }
+        var seen = Object.create(null);
+        var active = [];
+        for (var i = 0; i < json.accounts.length; i++) {
+          var a = json.accounts[i];
+          if (!a || a.status !== 'active' || Number(a.chainId) !== 56) continue;
+          var addr = String(a.address || '').toLowerCase();
+          if (!/^0x[0-9a-f]{40}$/.test(addr) || seen[addr]) continue;
+          seen[addr] = true;
+          var nm = String(a.name || '').trim();
+          if (nm) accountNames[addr] = nm;
+          active.push({ id: String(a.id), address: addr, name: nm });
+        }
+        if (!active.length) {
+          walletApiFetching = false;
+          return;
+        }
+
+        return Promise.all(active.map(function (acc) {
+          return fetch('/avs/v2/auth/wallet/balances?accountId=' + encodeURIComponent(acc.id), {
+            cache: 'no-store',
+            credentials: 'same-origin'
+          })
+            .then(function (res) { return res.ok ? res.json() : null; })
+            .then(function (bj) {
+              if (!bj || bj.ok !== true || !bj.balances) return null;
+              var rawFree = bj.balances.freeAVS != null ? bj.balances.freeAVS : bj.balances.avsShares;
+              if (rawFree == null) return null;
+              var freeAvs = parseWei(rawFree);
+              return isFinite(freeAvs) ? { address: acc.address, freeAvs: freeAvs } : null;
+            })
+            .catch(function () { return null; });
+        })).then(function (results) {
+          walletApiFetching = false;
+          var fundingMap = computeFundingByAccount();
+          var sumAvail = 0;
+          var okCount = 0;
+          var changed = false;
+
+          for (var j = 0; j < results.length; j++) {
+            var item = results[j];
+            if (!item) continue;
+            var funding = fundingMap[item.address] || 0;
+            var avail = Math.max(0, item.freeAvs - funding);
+            if (accountBalances[item.address] == null || Math.abs(accountBalances[item.address] - avail) > 0.005) {
+              accountBalances[item.address] = avail;
+              changed = true;
+            }
+            sumAvail += avail;
+            okCount++;
+          }
+
+          if (okCount > 0) {
+            accountBalancesAt = Date.now();
+            if (okCount === active.length) {
+              if (availableAvsCache === null || Math.abs(availableAvsCache - sumAvail) > 0.005) changed = true;
+              availableAvsCache = sumAvail;
+              availableAvsAt = Date.now();
+            }
+            persistBalances();
+            if (resultsOverlay && resultsOverlay.style.display !== 'none') {
+              renderResultsRound();
+            }
+          } else if (changed) {
+            persistBalances();
+          }
+        });
+      })
+      .catch(function () {
+        walletApiFetching = false;
+      });
+  }
+
   function fetchAvailableAvsFromApi(force) {
+    // Always fetch exact per-account smart wallet balances directly (works from ANY page)
+    fetchWalletAccountsAndBalances(force);
     var now = Date.now();
     if (balancesFetching) return;
     if (!force && now - lastBalancesFetchAt < 2000) return;
