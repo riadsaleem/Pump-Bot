@@ -47,6 +47,8 @@
     s.textContent =
       '.pb-ar-card > :not(.pb-ar-slot) { display: none !important; }' +
       '.pb-ar-slot { display: contents; }' +
+      '.pb-ar-hide-wd { display: none !important; }' +
+      '.pb-ar-closed-wrap > :not(.pb-ar-closed-num) { display: none !important; }' +
       '.pb-ar-swap-avs { display: flex !important; flex-direction: column !important; }' +
       '.pb-ar-swap-avs > span { order: 1 !important; }' +
       '.pb-ar-swap-avs > small.cur2 { order: 2 !important; font-size: 1.35em !important; font-weight: 800 !important; line-height: 1.25 !important; margin-top: 2px !important; }' +
@@ -1043,6 +1045,15 @@
         kpis[1].classList.remove('pb-ar-swap-avs');
         clearCardPatch(kpis[2]);
         clearCardPatch(kpis[3]);
+        // Restore any hidden withdrawn cards & closed count when returning to normal My Positions
+        var hiddenWd = page.querySelectorAll('.pb-ar-hide-wd');
+        for (var hw = 0; hw < hiddenWd.length; hw++) hiddenWd[hw].classList.remove('pb-ar-hide-wd');
+        var cw = page.querySelector('.pb-ar-closed-wrap');
+        if (cw) {
+          cw.classList.remove('pb-ar-closed-wrap');
+          var cn = cw.querySelector('.pb-ar-closed-num');
+          if (cn) cn.remove();
+        }
         return;
       }
 
@@ -1053,6 +1064,39 @@
 
       var accPrefix = detectSelectedAccountPrefix();
       var stats = statementCache ? computeStats(statementCache, accPrefix) : null;
+
+      // Hide withdrawn/cancelled cards from the Closed list in All Rounds & sync the Closed tab count
+      var closedCount = stats ? (stats.won + stats.lost + stats.even) : null;
+      var segBtns = page.querySelectorAll('.seg button');
+      for (var sb = 0; sb < segBtns.length; sb++) {
+        if (/closed/i.test(segBtns[sb].textContent || '') && closedCount !== null) {
+          var badge = segBtns[sb].querySelector('span, b, em');
+          if (badge) {
+            if (!badge.classList.contains('pb-ar-closed-wrap')) badge.classList.add('pb-ar-closed-wrap');
+            var numEl = badge.querySelector('.pb-ar-closed-num');
+            if (!numEl) {
+              numEl = document.createElement('span');
+              numEl.className = 'pb-ar-closed-num';
+              badge.appendChild(numEl);
+            }
+            var cStr = String(closedCount);
+            if (numEl.textContent !== cStr) numEl.textContent = cStr;
+          }
+        }
+      }
+      // Hide individual WITHDRAWN / CANCELLED cards in the Closed list (React-safe via CSS class)
+      var allCards = page.querySelectorAll('article, [class*="card"], [class*="pos"], [class*="item"]');
+      for (var ci = 0; ci < allCards.length; ci++) {
+        var cardEl = allCards[ci];
+        if (cardEl.classList.contains('kpi')) continue;
+        var headBadge = cardEl.querySelector('[class*="st"], [class*="badge"], [class*="pill"], [class*="tag"]');
+        if (headBadge) {
+          var bTxt = (headBadge.textContent || '').trim().toLowerCase();
+          if (bTxt === 'withdrawn' || bTxt === 'cancelled' || bTxt === 'canceled' || bTxt.indexOf('withdrawn') !== -1) {
+            cardEl.classList.add('pb-ar-hide-wd');
+          }
+        }
+      }
 
       if (stats) {
         var cls = stats.realisedAvs > 0.0049 ? 'pb-ar-pos' : (stats.realisedAvs < -0.0049 ? 'pb-ar-neg' : '');
