@@ -32,7 +32,7 @@ const table = {
   site:     { native: 'site',     phone: false, phoneOnly: false },
   telegram: { native: 'telegram', phone: false, phoneOnly: false },
   both:     { native: 'both',     phone: false, phoneOnly: false },
-  phone:    { native: 'site',     phone: true,  phoneOnly: true },
+  phone:    { native: 'off',      phone: true,  phoneOnly: true },
   all:      { native: 'both',     phone: true,  phoneOnly: false },
   off:      { native: 'off',      phone: false, phoneOnly: false },
 };

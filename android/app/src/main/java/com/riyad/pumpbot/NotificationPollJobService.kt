@@ -35,6 +35,7 @@ class NotificationPollJobService : JobService() {
         private const val JOB_ID = 4201
         private const val CHANNEL_ID = "pumpbot_creator_alerts_v1"
         private const val NOTIFY_URL = "https://bots.avsdex.com/avs/v2/bots/creator-notify"
+        private const val RENDER_STATUS_URL = "https://avs-pump-radar.onrender.com/api/pumpbot/status"
         const val EXTRA_TARGET_URL = "pumpbot_target_url"
 
         private fun toMs(ts: Long): Long {
@@ -105,6 +106,10 @@ class NotificationPollJobService : JobService() {
             val globalEnabled = AppPrefs.isPhoneNotificationsEnabled(appCtx)
             val enabledCreators = AppPrefs.getPhoneCreators(appCtx)
             if (!seedOnly && !globalEnabled && enabledCreators.isEmpty()) return
+
+            // Fallback check against Render's live WS buffer (works even when creator is set to phone-only / native=off)
+            checkRenderRecentRounds(appCtx, seedOnly, globalEnabled, enabledCreators)
+
             val cookie = try {
                 CookieManager.getInstance().getCookie("https://bots.avsdex.com")
             } catch (_: Throwable) {
@@ -191,6 +196,75 @@ class NotificationPollJobService : JobService() {
                 if (newlySeen.isNotEmpty()) {
                     AppPrefs.addSeenNotifIds(appCtx, newlySeen)
                 }
+            } catch (_: Throwable) {
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        private fun checkRenderRecentRounds(
+            appCtx: Context,
+            seedOnly: Boolean,
+            globalEnabled: Boolean,
+            enabledCreators: Set<String>,
+        ) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(RENDER_STATUS_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "PumpBot-Android")
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    useCaches = false
+                }
+                if (conn.responseCode != HttpURLConnection.HTTP_OK) return
+                val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val json = JSONObject(body)
+                val recent = json.optJSONArray("recent") ?: return
+
+                val lastAt = AppPrefs.getLastNotifiedAt(appCtx)
+                val seen = AppPrefs.getSeenNotifIds(appCtx)
+                val newlySeen = mutableListOf<String>()
+                var maxTs = lastAt
+
+                for (i in 0 until recent.length()) {
+                    val r = recent.optJSONObject(i) ?: continue
+                    val roundId = r.optString("roundId", r.optString("id", "")).trim()
+                    if (roundId.isEmpty()) continue
+                    val ts = toMs(r.optLong("timestamp", 0L))
+                    if (ts > maxTs) maxTs = ts
+
+                    if (seedOnly || lastAt == 0L) {
+                        newlySeen.add(roundId)
+                        continue
+                    }
+                    if (!seen.contains(roundId) && ts > lastAt) {
+                        val creator = r.optString("creator", "").trim().removePrefix("@")
+                        val creatorNorm = r.optString("creatorNorm", creator.lowercase()).trim().lowercase()
+                        val allowed = globalEnabled || (creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm))
+                        if (!allowed) {
+                            newlySeen.add(roundId)
+                            continue
+                        }
+                        val botName = r.optString("name", "").trim().ifEmpty { "جولة جديدة" }
+                        val targetUrl = r.optString("url", "https://bots.avsdex.com/round/$roundId")
+                        val title = if (creator.isNotEmpty()) "@$creator فتح جولة جديدة" else "جولة جديدة من صانع تتابعه"
+                        showNotification(
+                            context = appCtx,
+                            notifId = roundId.hashCode(),
+                            title = title,
+                            text = "$botName — اضغط للفتح في Pump Bot",
+                            targetUrl = targetUrl,
+                        )
+                        newlySeen.add(roundId)
+                    }
+                }
+                if (maxTs > lastAt) AppPrefs.setLastNotifiedAt(appCtx, maxTs)
+                if (newlySeen.isNotEmpty()) AppPrefs.addSeenNotifIds(appCtx, newlySeen)
             } catch (_: Throwable) {
             } finally {
                 try {
