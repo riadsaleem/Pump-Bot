@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import org.json.JSONObject
@@ -68,12 +70,33 @@ class PumpBotAlertStreamService : Service() {
     @Volatile
     private var activeConn: HttpURLConnection? = null
     private var workerThread: Thread? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureStatusChannel()
+        registerNetworkWatcher()
+    }
+
+    private fun registerNetworkWatcher() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // Immediately interrupt stale socket/sleep when Wi-Fi <-> 4G switches
+                try {
+                    activeConn?.disconnect()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        try {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        } catch (_: Throwable) {
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -108,6 +131,14 @@ class PumpBotAlertStreamService : Service() {
 
     override fun onDestroy() {
         running.set(false)
+        networkCallback?.let { cb ->
+            try {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.unregisterNetworkCallback(cb)
+            } catch (_: Throwable) {
+            }
+        }
+        networkCallback = null
         try {
             activeConn?.disconnect()
         } catch (_: Throwable) {

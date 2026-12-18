@@ -97,7 +97,7 @@
       '.pb-hub-clean-orange { box-shadow: none !important; filter: none !important; }' +
       /* Create Bot wizard Back/Continue bar: sit right above bottom nav, transparent background */
       '.cbs { padding-bottom: 155px !important; }' +
-      '.cbs .nav { position: fixed !important; left: 12px !important; right: 12px !important; bottom: 88px !important; z-index: 44 !important; margin: 0 auto !important; max-width: 500px !important; padding: 0 4px !important; background: transparent !important; border: none !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-radius: 0 !important; pointer-events: none !important; }' +
+      '.cbs .nav { position: fixed !important; left: 12px !important; right: 12px !important; bottom: 88px !important; z-index: 44 !important; margin: 0 auto !important; max-width: 500px !important; padding: 0 4px !important; background: transparent !important; border: none !important; border-top: none !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-radius: 0 !important; pointer-events: none !important; }' +
       '.cbs .nav > * { pointer-events: auto !important; }' +
       /* Results Round: native site canvas, English typography, exact smart account dropdown */
       '#__pb_rr_overlay { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 40; background: radial-gradient(ellipse 85% 42% at 50% 0%, rgba(249,115,22,0.16) 0%, rgba(249,115,22,0.04) 38%, rgba(9,11,15,0) 70%), #08090c; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 112px; font-family: inherit; direction: ltr; }' +
@@ -1616,17 +1616,27 @@
   function extractModalCreator(modal) {
     try {
       var txt = (modal.innerText || '');
-      var m = txt.match(/Alerts from\s+@?([A-Za-z0-9_.\-]+)/i) || txt.match(/when\s+@([A-Za-z0-9_.\-]+)/i);
-      if (m && m[1]) return m[1].trim().toLowerCase();
+      var m = txt.match(/Alerts from\s+@?([^\r\n]+)/i) || txt.match(/when\s+@([^\r\n]+?)\s+opens/i);
+      if (m && m[1]) return m[1].trim().replace(/^@/, '').toLowerCase();
     } catch (_) {}
     return '';
   }
 
-  function toggleGlobalPhoneNotif(nextVal) {
+  function getPhoneCreatorCount() {
     try {
-      if (window.PumpBotBridge && window.PumpBotBridge.setPhoneNotificationsEnabled) {
-        window.PumpBotBridge.setPhoneNotificationsEnabled(nextVal);
+      if (window.PumpBotBridge && window.PumpBotBridge.getPhoneCreatorCount) {
+        return Number(window.PumpBotBridge.getPhoneCreatorCount()) || 0;
       }
+    } catch (_) {}
+    return 0;
+  }
+
+  function disableAllPhoneNotifs() {
+    try {
+      if (window.PumpBotBridge && window.PumpBotBridge.disableAllPhoneNotifications) {
+        window.PumpBotBridge.disableAllPhoneNotifications();
+      }
+      localStorage.setItem('__pb_phone_only_creators', '[]');
     } catch (_) {}
     setTimeout(injectNotificationControls, 150);
   }
@@ -1986,26 +1996,34 @@
     if (bellPanel) {
       var head = bellPanel.querySelector('.alerts-head');
       var bar = bellPanel.querySelector('#__pb_bell_phone_notif');
+      var cnt = getPhoneCreatorCount();
       if (!bar && head && head.parentElement) {
         bar = document.createElement('div');
         bar.id = '__pb_bell_phone_notif';
         bar.className = 'pb-bell-phone-bar';
         bar.innerHTML =
-          '<span>🔔 Phone notifications (all)</span>' +
+          '<span class="pb-bell-lbl"></span>' +
           '<button type="button" class="pb-phone-notif-btn"></button>';
         var bb = bar.querySelector('button');
         bb.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          toggleGlobalPhoneNotif(!getPhoneNotifState());
+          if (getPhoneCreatorCount() > 0) disableAllPhoneNotifs();
         });
         head.parentElement.insertBefore(bar, head.nextSibling);
       }
       if (bar) {
+        var lbl = bar.querySelector('.pb-bell-lbl');
         var b2 = bar.querySelector('button');
+        if (lbl) {
+          lbl.textContent = cnt > 0
+            ? ('🔔 إشعارات الهاتف الفورية مفعّلة (' + cnt + ')')
+            : '🔔 إشعارات الهاتف الفورية (اختر من صفحة الصانع)';
+        }
         if (b2) {
-          b2.textContent = globalEnabled ? 'On ✓' : 'Off';
-          b2.className = 'pb-phone-notif-btn' + (globalEnabled ? ' on' : '');
+          b2.style.display = cnt > 0 ? '' : 'none';
+          b2.textContent = 'إيقاف الكل';
+          b2.className = 'pb-phone-notif-btn on';
         }
       }
     }

@@ -154,7 +154,22 @@ object WebViewHolder {
         @JavascriptInterface
         fun isPhoneNotificationsEnabled(): Boolean {
             val ctx = appContextRef ?: return false
-            return AppPrefs.isPhoneNotificationsEnabled(ctx)
+            return AppPrefs.hasAnyPhoneNotificationsEnabled(ctx)
+        }
+
+        @JavascriptInterface
+        fun getPhoneCreatorCount(): Int {
+            val ctx = appContextRef ?: return 0
+            return AppPrefs.getPhoneCreators(ctx).size
+        }
+
+        @JavascriptInterface
+        fun disableAllPhoneNotifications() {
+            val ctx = appContextRef ?: return
+            mainHandler.post {
+                AppPrefs.clearAllPhoneNotifications(ctx)
+                NotificationPollJobService.cancel(ctx)
+            }
         }
 
         @JavascriptInterface

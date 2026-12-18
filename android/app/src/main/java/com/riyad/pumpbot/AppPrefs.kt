@@ -100,8 +100,8 @@ object AppPrefs {
 
     fun isCreatorPhoneEnabled(context: Context, creator: String): Boolean {
         val clean = creator.trim().removePrefix("@").lowercase()
-        if (clean.isEmpty()) return isPhoneNotificationsEnabled(context)
-        return isPhoneNotificationsEnabled(context) || getPhoneCreators(context).contains(clean)
+        if (clean.isEmpty()) return false
+        return getPhoneCreators(context).contains(clean)
     }
 
     fun setCreatorPhoneEnabled(context: Context, creator: String, enabled: Boolean) {
@@ -109,11 +109,21 @@ object AppPrefs {
         if (clean.isEmpty()) return
         val cur = getPhoneCreators(context).toMutableSet()
         if (enabled) cur.add(clean) else cur.remove(clean)
-        prefs(context).edit().putStringSet(KEY_PHONE_CREATORS, cur).apply()
+        prefs(context).edit()
+            .putStringSet(KEY_PHONE_CREATORS, cur)
+            .putBoolean(KEY_PHONE_NOTIF_ENABLED, false)
+            .apply()
+    }
+
+    fun clearAllPhoneNotifications(context: Context) {
+        prefs(context).edit()
+            .putStringSet(KEY_PHONE_CREATORS, emptySet())
+            .putBoolean(KEY_PHONE_NOTIF_ENABLED, false)
+            .apply()
     }
 
     fun hasAnyPhoneNotificationsEnabled(context: Context): Boolean =
-        isPhoneNotificationsEnabled(context) || getPhoneCreators(context).isNotEmpty()
+        getPhoneCreators(context).isNotEmpty()
 
     fun getLastNotifiedAt(context: Context): Long =
         prefs(context).getLong(KEY_LAST_NOTIF_AT, 0L)
