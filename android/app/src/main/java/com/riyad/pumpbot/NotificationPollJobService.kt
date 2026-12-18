@@ -64,10 +64,13 @@ class NotificationPollJobService : JobService() {
                 js.schedule(info)
             } catch (_: Throwable) {
             }
+            NotificationAlarmReceiver.scheduleNext(appCtx)
         }
 
         fun cancel(context: Context) {
-            val js = context.applicationContext.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
+            val appCtx = context.applicationContext
+            NotificationAlarmReceiver.cancel(appCtx)
+            val js = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
             try {
                 js?.cancel(JOB_ID)
             } catch (_: Throwable) {
@@ -250,8 +253,10 @@ class NotificationPollJobService : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
         if (!AppPrefs.hasAnyPhoneNotificationsEnabled(applicationContext)) {
+            NotificationAlarmReceiver.cancel(applicationContext)
             return false
         }
+        NotificationAlarmReceiver.scheduleNext(applicationContext)
         Thread({
             try {
                 checkNow(applicationContext, seedOnly = false)
