@@ -245,7 +245,8 @@ class NotificationPollJobService : JobService() {
                     if (!seen.contains(roundId) && ts > lastAt) {
                         val creator = r.optString("creator", "").trim().removePrefix("@")
                         val creatorNorm = r.optString("creatorNorm", creator.lowercase()).trim().lowercase()
-                        val allowed = globalEnabled || (creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm))
+                        // Strictly alert ONLY for creators explicitly enabled for Phone notifications
+                        val allowed = creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm)
                         if (!allowed) {
                             newlySeen.add(roundId)
                             continue

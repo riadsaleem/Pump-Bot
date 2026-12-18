@@ -257,10 +257,10 @@ class PumpBotAlertStreamService : Service() {
 
             val creator = obj.optString("creator", "").trim().removePrefix("@")
             val creatorNorm = obj.optString("creatorNorm", creator.lowercase()).trim().lowercase()
-            val globalEnabled = AppPrefs.isPhoneNotificationsEnabled(appCtx)
             val enabledCreators = AppPrefs.getPhoneCreators(appCtx)
 
-            val allowed = globalEnabled || (creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm))
+            // Strictly alert ONLY for creators the user explicitly enabled Phone notifications for!
+            val allowed = creatorNorm.isNotEmpty() && enabledCreators.contains(creatorNorm)
             if (!allowed) {
                 return ts
             }

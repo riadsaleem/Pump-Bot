@@ -64,7 +64,7 @@
   var SVG_ALL_ROUNDS = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 21 8 12 13 3 8z"/><path d="M3 12.5 12 17.5 21 12.5"/><path d="M3 17 12 22 21 17"/></svg>';
   var SVG_RESULTS_ROUND = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M8 16l2.5-2.5L13 16l3-3.5"/></svg>';
   var SVG_WALLET = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M16 12h5"/></svg>';
-  var SVG_LEADERBOARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0z M8.5 21h7M12 15v6M17 5.5h2.5v1.5a3 3 0 0 1-3 3M7 5.5H4.5v1.5a3 3 0 0 0 3 3"/></svg>';
+  var SVG_LEADERBOARD = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4h10v5a5 5 0 0 1-10 0z M8.5 21h7M12 15v6M17 5.5h2.5v1.5a3 3 0 0 1-3 3M7 5.5H4.5v1.5a3 3 0 0 0 3 3"/></svg>';
 
   function ensureCss() {
     if (document.getElementById('__pb_ar_safe_css')) return;
@@ -95,9 +95,10 @@
       '.pb-alert-unselected .cr-radio::after, .pb-alert-unselected .cr-radio::before { content: none !important; display: none !important; background: transparent !important; box-shadow: none !important; opacity: 0 !important; transform: scale(0) !important; }' +
       /* Clean up Profile Creator Hub orange button outer bleed glow */
       '.pb-hub-clean-orange { box-shadow: none !important; filter: none !important; }' +
-      /* Bottom nav bar with Leaderboard tab keeping center FAB dead-center */
-      '.pbnav .pbn-tabs.pb-has-lb { grid-template-columns: 1fr 1fr 1fr 66px 1.5fr 1.5fr !important; }' +
-      '.pbnav .pbn-tabs.pb-has-lb .pbn-tab span { font-size: 10.5px !important; }' +
+      /* Create Bot wizard Back/Continue bar: sit right above bottom nav, transparent background */
+      '.cbs { padding-bottom: 155px !important; }' +
+      '.cbs .nav { position: fixed !important; left: 12px !important; right: 12px !important; bottom: 88px !important; z-index: 44 !important; margin: 0 auto !important; max-width: 500px !important; padding: 0 4px !important; background: transparent !important; border: none !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; border-radius: 0 !important; pointer-events: none !important; }' +
+      '.cbs .nav > * { pointer-events: auto !important; }' +
       /* Results Round: native site canvas, English typography, exact smart account dropdown */
       '#__pb_rr_overlay { position: fixed; top: 58px; left: 0; right: 0; bottom: 0; z-index: 40; background: radial-gradient(ellipse 85% 42% at 50% 0%, rgba(249,115,22,0.16) 0%, rgba(249,115,22,0.04) 38%, rgba(9,11,15,0) 70%), #08090c; color: #f8fafc; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 112px; font-family: inherit; direction: ltr; }' +
       '#__pb_rr_overlay * { box-sizing: border-box; font-family: inherit; }' +
@@ -2011,51 +2012,7 @@
   }
 
   function injectNavButtons() {
-    // 0. Bottom mobile nav bar (.pbnav): add Leaderboard tab with native trophy icon
-    var pbnTabs = document.querySelector('.pbnav .pbn-tabs');
-    if (pbnTabs) {
-      if (!pbnTabs.classList.contains('pb-has-lb')) pbnTabs.classList.add('pb-has-lb');
-      var lbTab = pbnTabs.querySelector('#__pb_tab_leaderboard');
-      var gapEl = pbnTabs.querySelector('.pbn-gap');
-      if (!lbTab && gapEl) {
-        lbTab = document.createElement('a');
-        lbTab.id = '__pb_tab_leaderboard';
-        lbTab.href = '/leaderboard';
-        lbTab.className = 'pbn-tab';
-        lbTab.setAttribute('data-testid', 'link-tabbar-leaderboard');
-        lbTab.innerHTML = SVG_LEADERBOARD + '<span>Leaderboard</span>';
-        lbTab.addEventListener('click', function (e) {
-          e.preventDefault();
-          closeResultsRound();
-          try {
-            if (window.location.pathname !== '/leaderboard') {
-              window.history.pushState(null, '', '/leaderboard');
-              window.dispatchEvent(new PopStateEvent('popstate'));
-            }
-          } catch (_) {
-            window.location.href = '/leaderboard';
-          }
-        });
-        pbnTabs.insertBefore(lbTab, gapEl);
-      }
-      if (lbTab) {
-        var onLb = false;
-        try { onLb = (window.location.pathname || '').indexOf('/leaderboard') === 0; } catch (_) {}
-        lbTab.classList.toggle('on', onLb);
-        if (onLb) {
-          lbTab.setAttribute('aria-current', 'page');
-          var ind = pbnTabs.querySelector('.pbn-ind');
-          if (ind) {
-            ind.style.opacity = '1';
-            ind.style.transform = 'translateX(' + (lbTab.offsetLeft + (lbTab.offsetWidth - ind.offsetWidth) / 2) + 'px)';
-          }
-        } else {
-          lbTab.removeAttribute('aria-current');
-        }
-      }
-    }
-
-    // 1. Profile / Dashboard buttons: add SVG icons + move orange Creator Hub button to LAST + remove bleeding glow!
+    // 1. Profile / Dashboard buttons: add SVG icons + Leaderboard + move orange Creator Hub button to LAST + remove bleeding glow!
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
     var hubStmt = document.querySelector('[data-testid="link-hub-statement"]');
     var hubParent = (hubPos && hubPos.parentElement) || (hubStmt && hubStmt.parentElement);
@@ -2081,9 +2038,27 @@
         resBtn.innerHTML = SVG_RESULTS_ROUND + '<span>Results Round</span>';
         resBtn.addEventListener('click', function (e) { e.preventDefault(); openResultsRound(); });
       }
-      // Order (v1.0.25): [Rounds statement | All Rounds] /
-      // [My positions | Results Round] / [Creator Hub].
-      // Swap All Rounds with My positions only; nothing else moves.
+      var lbBtn = hubParent.querySelector('#__pb_nav_leaderboard_hub');
+      if (!lbBtn) {
+        lbBtn = document.createElement('button');
+        lbBtn.id = '__pb_nav_leaderboard_hub';
+        lbBtn.type = 'button';
+        lbBtn.className = cls;
+        lbBtn.innerHTML = SVG_LEADERBOARD + '<span>Leaderboard</span>';
+        lbBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          closeResultsRound();
+          try {
+            if (window.location.pathname !== '/leaderboard') {
+              window.history.pushState(null, '', '/leaderboard');
+              window.dispatchEvent(new PopStateEvent('popstate'));
+            }
+          } catch (_) {
+            window.location.href = '/leaderboard';
+          }
+        });
+      }
+      // Order: [Rounds statement | All Rounds] / [My positions | Results Round] / [Leaderboard | Creator Hub]
       function placeAfter(el, ref) {
         if (ref && ref.parentElement === hubParent) {
           if (ref.nextElementSibling !== el) {
@@ -2095,6 +2070,7 @@
       }
       placeAfter(allBtn, hubStmt);
       placeAfter(resBtn, hubPos);
+      placeAfter(lbBtn, resBtn);
       // Move orange Creator Hub button to the VERY END and remove outer bleeding glow
       if (creatorHubBtn) {
         creatorHubBtn.classList.add('pb-hub-clean-orange');
