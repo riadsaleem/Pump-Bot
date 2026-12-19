@@ -196,13 +196,37 @@
     try { return window.location.pathname === '/positions'; } catch (_) { return false; }
   }
 
+  function setAllRoundsMode(active) {
+    allRoundsActive = !!active;
+    try {
+      if (allRoundsActive) {
+        sessionStorage.setItem('__pb_allrounds_active', '1');
+        if (isPositionsPath() && window.location.search.indexOf('allrounds=1') === -1) {
+          window.history.replaceState(null, '', '/positions?allrounds=1');
+        }
+      } else {
+        sessionStorage.removeItem('__pb_allrounds_active');
+        if (isPositionsPath() && window.location.search.indexOf('allrounds=1') !== -1) {
+          window.history.replaceState(null, '', '/positions');
+        }
+      }
+    } catch (_) {}
+  }
+
   function checkQueryFlag() {
     try {
       var u = new URL(window.location.href);
-      if (u.pathname === '/positions' && u.searchParams.get('allrounds') === '1') {
-        allRoundsActive = true;
-      } else if (u.pathname !== '/positions') {
+      if (u.pathname === '/positions') {
+        if (u.searchParams.get('allrounds') === '1' || sessionStorage.getItem('__pb_allrounds_active') === '1') {
+          allRoundsActive = true;
+          sessionStorage.setItem('__pb_allrounds_active', '1');
+          if (u.searchParams.get('allrounds') !== '1') {
+            window.history.replaceState(null, '', '/positions?allrounds=1');
+          }
+        }
+      } else {
         allRoundsActive = false;
+        sessionStorage.removeItem('__pb_allrounds_active');
       }
     } catch (_) {}
   }
@@ -1503,6 +1527,7 @@
     var nav = document.querySelector('header.navbar');
     resultsOverlay.style.top = (nav ? Math.round(nav.offsetHeight || nav.getBoundingClientRect().height) : 56) + 'px';
     resultsOverlay.style.display = 'block';
+    try { sessionStorage.setItem('__pb_results_open', '1'); } catch (_) {}
     try {
       if (window.PumpBotBridge && window.PumpBotBridge.onAllRoundsVisibility) {
         window.PumpBotBridge.onAllRoundsVisibility(true);
@@ -1524,6 +1549,7 @@
   function closeResultsRound() {
     if (resultsOverlay) resultsOverlay.style.display = 'none';
     resultsAccDropdownOpen = false;
+    try { sessionStorage.removeItem('__pb_results_open'); } catch (_) {}
     if (resultsRefreshTimer) {
       clearInterval(resultsRefreshTimer);
       resultsRefreshTimer = null;
@@ -1545,9 +1571,19 @@
     }
   }, true);
 
+  var __pbSyntheticPosClick = false;
+
+  document.addEventListener('click', function (e) {
+    if (__pbSyntheticPosClick) return;
+    var link = e.target && e.target.closest ? e.target.closest('[data-testid="link-hub-positions"], [data-testid="link-statement-positions"]') : null;
+    if (link) {
+      setAllRoundsMode(false);
+    }
+  }, true);
+
   // ==================== NAVIGATION & ALL ROUNDS ====================
   function openAllRoundsViaSpa() {
-    allRoundsActive = true;
+    setAllRoundsMode(true);
     fetchStatementIfNeeded(true);
     if (isPositionsPath()) {
       tick();
@@ -1558,7 +1594,8 @@
       document.querySelector('[data-testid="link-statement-positions"]') ||
       document.querySelector('a[href="/positions"]');
     if (realPosLink) {
-      realPosLink.click();
+      __pbSyntheticPosClick = true;
+      try { realPosLink.click(); } finally { __pbSyntheticPosClick = false; }
     } else {
       window.location.href = '/positions?allrounds=1';
     }
@@ -2030,6 +2067,28 @@
   }
 
   function injectNavButtons() {
+    // 0. Desktop top navbar: replace My Positions link with All Rounds
+    var topNavPos = document.querySelector('header.navbar a[href="/positions"]:not(#__pb_topnav_allrounds)');
+    if (topNavPos && topNavPos.parentElement) {
+      if (!topNavPos.classList.contains('pb-ar-closed-orig')) topNavPos.classList.add('pb-ar-closed-orig');
+      var topAr = topNavPos.parentElement.querySelector('#__pb_topnav_allrounds');
+      if (!topAr) {
+        topAr = document.createElement('a');
+        topAr.id = '__pb_topnav_allrounds';
+        topAr.href = '/positions?allrounds=1';
+        topAr.className = topNavPos.className.replace(/\bpb-ar-closed-orig\b/g, '').trim();
+        topAr.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds</span>';
+        topAr.addEventListener('click', function (e) {
+          e.preventDefault();
+          closeResultsRound();
+          openAllRoundsViaSpa();
+        });
+        topNavPos.parentElement.insertBefore(topAr, topNavPos.nextSibling);
+      }
+      topAr.classList.toggle('active', isPositionsPath() && allRoundsActive);
+      topAr.classList.toggle('on', isPositionsPath() && allRoundsActive);
+    }
+
     // 1. Profile / Dashboard buttons: add SVG icons + Leaderboard + move orange Creator Hub button to LAST + remove bleeding glow!
     var hubPos = document.querySelector('[data-testid="link-hub-positions"]');
     var hubStmt = document.querySelector('[data-testid="link-hub-statement"]');
@@ -2149,7 +2208,7 @@
           backBtn.className = 'pb-ar-pill ghost-pill';
           backBtn.textContent = '← Back';
           backBtn.addEventListener('click', function () {
-            allRoundsActive = false;
+            setAllRoundsMode(false);
             if (window.history.length > 1) window.history.back();
             else tick();
           });
@@ -2160,7 +2219,7 @@
           arBtn.className = 'pb-ar-pill';
           arBtn.innerHTML = SVG_ALL_ROUNDS + '<span>All Rounds →</span>';
           arBtn.addEventListener('click', function () {
-            allRoundsActive = true;
+            setAllRoundsMode(true);
             fetchStatementIfNeeded(true);
             tick();
           });
@@ -2226,7 +2285,7 @@
         // Restore any hidden withdrawn cards & closed count when returning to normal My Positions
         var hiddenWd = page.querySelectorAll('.pb-ar-hide-wd');
         for (var hw = 0; hw < hiddenWd.length; hw++) hiddenWd[hw].classList.remove('pb-ar-hide-wd');
-        var clones = page.querySelectorAll('.pb-ar-closed-num');
+        var clones = page.querySelectorAll('.pb-ar-closed-num, .pb-ar-closed-sub');
         for (var cn2 = 0; cn2 < clones.length; cn2++) clones[cn2].remove();
         var origs = page.querySelectorAll('.pb-ar-closed-orig');
         for (var og = 0; og < origs.length; og++) origs[og].classList.remove('pb-ar-closed-orig');
@@ -2266,6 +2325,26 @@
             var cStr = String(closedCount);
             if (numEl.textContent !== cStr) numEl.textContent = cStr;
           }
+        }
+      }
+      // Sync the "Last N closed positions" subtitle under the Closed tab to match closedCount (excluding withdrawn)
+      var feeInfo = page.querySelector('.feeinfo');
+      if (feeInfo && closedCount !== null) {
+        var origSpan = feeInfo.querySelector('span:not(.pb-ar-closed-sub)');
+        var isClosedInfo = origSpan && /closed position/i.test(origSpan.textContent || '');
+        var subClone = feeInfo.querySelector('.pb-ar-closed-sub');
+        if (isClosedInfo) {
+          if (!origSpan.classList.contains('pb-ar-closed-orig')) origSpan.classList.add('pb-ar-closed-orig');
+          if (!subClone) {
+            subClone = document.createElement('span');
+            subClone.className = 'pb-ar-closed-sub';
+            origSpan.parentElement.insertBefore(subClone, origSpan.nextSibling);
+          }
+          var wantSub = closedCount + ' closed positions · excluding withdrawn';
+          if (subClone.textContent !== wantSub) subClone.textContent = wantSub;
+        } else {
+          if (subClone) subClone.remove();
+          if (origSpan && origSpan.classList.contains('pb-ar-closed-orig')) origSpan.classList.remove('pb-ar-closed-orig');
         }
       }
       // Hide individual WITHDRAWN / CANCELLED cards in the Closed list (React-safe via CSS class)
@@ -2360,6 +2439,13 @@
   window.addEventListener('popstate', function () { scheduleTick(); });
   document.addEventListener('DOMContentLoaded', function () { scheduleTick(); });
   tick();
+  try {
+    if (sessionStorage.getItem('__pb_results_open') === '1') {
+      setTimeout(function () {
+        if (sessionStorage.getItem('__pb_results_open') === '1') openResultsRound();
+      }, 120);
+    }
+  } catch (_) {}
   startObserver();
   setInterval(tick, 900);
 })();

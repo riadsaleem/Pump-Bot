@@ -66,12 +66,10 @@ class NotificationPollJobService : JobService() {
             } catch (_: Throwable) {
             }
             NotificationAlarmReceiver.scheduleNext(appCtx)
-            PumpBotAlertStreamService.start(appCtx)
         }
 
         fun cancel(context: Context) {
             val appCtx = context.applicationContext
-            PumpBotAlertStreamService.stop(appCtx)
             NotificationAlarmReceiver.cancel(appCtx)
             val js = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
             try {
