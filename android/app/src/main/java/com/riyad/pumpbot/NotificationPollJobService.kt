@@ -45,37 +45,20 @@ class NotificationPollJobService : JobService() {
 
         fun schedule(context: Context) {
             val appCtx = context.applicationContext
+            FcmSyncManager.cancelLegacyBackgroundPolling(appCtx)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 appCtx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
-                cancel(appCtx)
                 return
             }
             ensureChannel(appCtx)
-            val js = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
-            val info = JobInfo.Builder(
-                JOB_ID,
-                ComponentName(appCtx, NotificationPollJobService::class.java),
-            )
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                .setPeriodic(15L * 60L * 1000L) // Android standard minimum 15m OS-managed window
-                .setPersisted(true)
-                .build()
-            try {
-                js.schedule(info)
-            } catch (_: Throwable) {
-            }
-            NotificationAlarmReceiver.scheduleNext(appCtx)
+            FcmSyncManager.syncNow(appCtx)
         }
 
         fun cancel(context: Context) {
             val appCtx = context.applicationContext
-            NotificationAlarmReceiver.cancel(appCtx)
-            val js = appCtx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler
-            try {
-                js?.cancel(JOB_ID)
-            } catch (_: Throwable) {
-            }
+            FcmSyncManager.cancelLegacyBackgroundPolling(appCtx)
+            FcmSyncManager.syncNow(appCtx)
         }
 
         fun ensureChannel(context: Context) {
@@ -327,19 +310,8 @@ class NotificationPollJobService : JobService() {
     }
 
     override fun onStartJob(params: JobParameters?): Boolean {
-        if (!AppPrefs.hasAnyPhoneNotificationsEnabled(applicationContext)) {
-            NotificationAlarmReceiver.cancel(applicationContext)
-            return false
-        }
-        NotificationAlarmReceiver.scheduleNext(applicationContext)
-        Thread({
-            try {
-                checkNow(applicationContext, seedOnly = false)
-            } finally {
-                jobFinished(params, false)
-            }
-        }, "PumpBotNotifJob").start()
-        return true
+        FcmSyncManager.cancelLegacyBackgroundPolling(applicationContext)
+        return false
     }
 
     override fun onStopJob(params: JobParameters?): Boolean = false

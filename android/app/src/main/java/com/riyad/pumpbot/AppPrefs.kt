@@ -28,6 +28,7 @@ object AppPrefs {
     private const val KEY_PHONE_CREATORS = "phone_notif_creators"
     private const val KEY_LAST_NOTIF_AT = "last_notif_at"
     private const val KEY_SEEN_NOTIF_IDS = "seen_notif_ids"
+    private const val KEY_FCM_TOKEN = "fcm_token"
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -143,5 +144,12 @@ object AppPrefs {
         }
         val trimmed = if (merged.size > 100) merged.takeLast(100).toSet() else merged.toSet()
         prefs(context).edit().putStringSet(KEY_SEEN_NOTIF_IDS, trimmed).apply()
+    }
+
+    fun getFcmToken(context: Context): String =
+        prefs(context).getString(KEY_FCM_TOKEN, "") ?: ""
+
+    fun setFcmToken(context: Context, token: String) {
+        prefs(context).edit().putString(KEY_FCM_TOKEN, token.trim()).apply()
     }
 }

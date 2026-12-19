@@ -246,9 +246,8 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
     private fun activatePhoneNotifications(showToast: Boolean = true) {
         CookieManager.getInstance().flush()
         NotificationPollJobService.schedule(this)
-        Thread({ NotificationPollJobService.checkNow(this, seedOnly = true) }, "PumpBotNotifSeed").start()
         if (showToast) {
-            Toast.makeText(this, "تم تفعيل إشعارات الهاتف الرسمية 🔔", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "تم تفعيل إشعارات الهاتف الفورية 🔔", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -280,9 +279,7 @@ class MainActivity : Activity(), WebViewHolder.UiListener {
             WebViewHolder.loadLastOrHome()
         }
         WebViewHolder.onResume()
-        if (AppPrefs.hasAnyPhoneNotificationsEnabled(this)) {
-            NotificationPollJobService.schedule(this)
-        }
+        FcmSyncManager.syncNow(this)
         AppUpdater.checkForUpdate(this, manual = false)
     }
 

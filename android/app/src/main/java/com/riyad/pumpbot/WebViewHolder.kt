@@ -189,12 +189,9 @@ object WebViewHolder {
                         act.ensurePhoneNotifPermissionAndSchedule(showToast = false)
                     } else {
                         NotificationPollJobService.schedule(ctx)
-                        Thread({ NotificationPollJobService.checkNow(ctx, seedOnly = true) }, "PumpBotNotifSeed").start()
                     }
                 } else {
-                    if (!AppPrefs.hasAnyPhoneNotificationsEnabled(ctx)) {
-                        NotificationPollJobService.cancel(ctx)
-                    }
+                    NotificationPollJobService.schedule(ctx)
                 }
             }
         }
